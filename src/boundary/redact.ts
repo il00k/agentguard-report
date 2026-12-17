@@ -14,8 +14,10 @@ export function redactText(value: string): string {
   return next;
 }
 
-const SECRET_FILE = /(^|\/)\.env$|\.pem$|id_rsa|credentials|\.npmrc$|\.pypirc$|\.netrc$/i;
-
 export function isSecretPath(repoPath: string): boolean {
-  return SECRET_FILE.test(repoPath);
+  const base = repoPath.split("/").pop() ?? repoPath;
+  if (base === ".env" || base.startsWith(".env.")) {
+    return true;
+  }
+  return /(^|\/)(id_rsa|credentials)$|\.(pem|p12)$|(^|\/)\.(npmrc|pypirc|netrc)$/i.test(repoPath);
 }

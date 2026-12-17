@@ -8,6 +8,8 @@ import { materializePlantedFixture } from "./scan/fixture.ts";
 import { scanDirectory } from "./scan/pipeline.ts";
 import { refreshTrivyDb } from "./scan/trivy-db.ts";
 import { isReportId } from "./domain/model.ts";
+import { stopTrackedChildren } from "./process/run-isolated.ts";
+import { sampleNeedsRescan } from "./scan/sample.ts";
 import { openStore } from "./store/reports.ts";
 
 const root = packageRoot();
@@ -17,11 +19,13 @@ const port = Number(process.env.PORT ?? "8080");
 const host = process.env.HOST ?? "0.0.0.0";
 
 async function seedSample(store: ReturnType<typeof openStore>): Promise<void> {
-  const id = "fixture--planted-agent";
+  const id = ".sample--planted-agent";
   if (!isReportId(id)) {
     return;
   }
-  if (store.get(id) && process.env.AGENTGUARD_RESCAN_SAMPLES !== "1") {
+  const existing = store.get(id);
+  const forced = process.env.AGENTGUARD_RESCAN_SAMPLES === "1";
+  if (existing && !forced && !sampleNeedsRescan(existing)) {
     return;
   }
   const planted = await materializePlantedFixture(root);
@@ -56,6 +60,14 @@ async function main(): Promise<void> {
     log("listen", { host, port });
   });
 }
+
+function shutdown(code: number): void {
+  stopTrackedChildren();
+  process.exit(code);
+}
+
+process.once("SIGINT", () => shutdown(130));
+process.once("SIGTERM", () => shutdown(143));
 
 main().catch((error: unknown) => {
   log("startup-failed", { name: error instanceof Error ? error.name : "error" });

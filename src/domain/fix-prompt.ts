@@ -1,0 +1,111 @@
+import { SEVERITY_RANK, type Severity } from "./model.ts";
+
+export type PromptFinding = {
+  title: string;
+  message: string;
+  path: string;
+  startLine: number;
+  endLine: number;
+  severity: Severity;
+  rules: string[];
+  engines: string[];
+  owasp: { top10: string[]; llm: string[]; mcp: string[] };
+  explanation: { impact: string; fix: string };
+  snippet: string;
+};
+
+const RULE_TITLE =
+  /^(CFG\d+|SC\d+|CVE-|GHSA-|agentguard\.|zizmor\/|actionlint\/|secret:|DS-|KSV-|AWS-|AVD-)/;
+
+export function plainTitle(finding: { title: string; message: string }): string {
+  const title = finding.title.trim();
+  if (!RULE_TITLE.test(title)) {
+    return title;
+  }
+  const sentence = finding.message.split(/(?<=\.)\s/)[0]?.trim() ?? finding.message.trim();
+  return sentence.length > 160 ? `${sentence.slice(0, 157)}…` : sentence;
+}
+
+export function fixSteps(fix: string): string[] {
+  const lines = fix
+    .split(/\n+/)
+    .map((line) => line.replace(/^\d+[.)]\s*/, "").trim())
+    .filter((line) => line.length > 0);
+  const steps = lines.length > 1 ? lines : [fix.trim()];
+  if (!steps.some((step) => /regression test/i.test(step))) {
+    steps.push("Verify the change and add a regression test that fails if this issue returns.");
+  }
+  return steps;
+}
+
+export function whyItMatters(impact: string): string {
+  const sentence = impact.split(/(?<=\.)\s/)[0]?.trim() ?? impact.trim();
+  return sentence;
+}
+
+export function findingFixPrompt(input: { repoLabel: string; finding: PromptFinding }): string {
+  const finding = input.finding;
+  const steps = fixSteps(finding.explanation.fix)
+    .map((step, index) => `${String(index + 1)}. ${step}`)
+    .join("\n");
+  const top = finding.owasp.top10[0] ?? "";
+  const llm = finding.owasp.llm[0] ?? "";
+  const mcp = finding.owasp.mcp[0] ?? "";
+  return [
+    `Fix a security finding in ${input.repoLabel}.`,
+    "",
+    `File: ${finding.path}`,
+    `Lines: ${String(finding.startLine)}-${String(finding.endLine)}`,
+    `Severity: ${finding.severity}`,
+    `Issue: ${plainTitle(finding)}`,
+    "",
+    `Why it is risky: ${whyItMatters(finding.explanation.impact)}`,
+    `OWASP: ${top}; ${llm}; ${mcp}.`,
+    "",
+    "Current code:",
+    finding.snippet.length > 0 ? finding.snippet : "(no snippet)",
+    "",
+    "Do this:",
+    steps,
+    "",
+    "Change only what this finding requires. Do not weaken the check that found it.",
+  ].join("\n");
+}
+
+export function reportFixPrompt(input: {
+  repoLabel: string;
+  findings: PromptFinding[];
+  filtered: boolean;
+}): string {
+  const ordered = [...input.findings].sort((left, right) => {
+    const bySeverity = SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity];
+    if (bySeverity !== 0) {
+      return bySeverity;
+    }
+    if (left.path !== right.path) {
+      return left.path < right.path ? -1 : 1;
+    }
+    return left.startLine - right.startLine;
+  });
+  const note = input.filtered
+    ? "This brief includes only the findings that match the current report filters."
+    : "This brief includes every finding in the report, highest severity first.";
+  const sections = ordered.map((finding, index) => {
+    const steps = fixSteps(finding.explanation.fix)
+      .map((step, stepIndex) => `${String(stepIndex + 1)}. ${step}`)
+      .join("\n");
+    return [
+      `## ${String(index + 1)}. ${finding.severity}: ${plainTitle(finding)}`,
+      `${finding.path}:${String(finding.startLine)}`,
+      whyItMatters(finding.explanation.impact),
+      steps,
+    ].join("\n");
+  });
+  return [
+    `Remediate the security findings in ${input.repoLabel}.`,
+    note,
+    "Work from Critical to Low. After each fix, verify it and add a regression test.",
+    "",
+    sections.join("\n\n"),
+  ].join("\n\n");
+}

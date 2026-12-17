@@ -8,7 +8,19 @@ export const opengrepPlugin: ScannerPlugin = {
     return runEngine({
       binaryName: "opengrep",
       versionArgs: ["--version"],
-      scanArgs: ["scan", "--quiet", "--json", "--config", context.rulesDir, "--exclude", ".git", context.repoDir],
+      scanArgs: [
+        "scan",
+        "--quiet",
+        "--json",
+        "--disable-nosem",
+        "--no-git-ignore",
+        "--x-ignore-semgrepignore-files",
+        "--config",
+        context.rulesDir,
+        "--exclude",
+        ".git",
+        context.repoDir,
+      ],
       context,
       timeoutMs: 60_000,
       extraEnv: {

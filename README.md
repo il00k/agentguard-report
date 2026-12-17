@@ -34,6 +34,8 @@ export PATH="${HOME}/.local/bin:${PATH}"
 
 Set `XAI_API_KEY` to fill explanations from the xAI Grok API. The model defaults to `grok-4-fast` and can be changed with `XAI_MODEL`. With no key, the report uses a deterministic explanation that still names the file, the line, the OWASP categories, and a concrete fix.
 
+Each finding has **Copy fix prompt**. That copies a prompt you can paste into Cursor, Claude Code, Codex, or Grok Build. It names the file and line, why the finding matters, the OWASP categories, and the steps to fix it, including a regression test. **Copy all fixes as agent prompt** does the same for the findings you are currently looking at, highest severity first.
+
 Set `SENTRY_DSN` to send server errors to Sentry. Leave it unset and the process does not contact Sentry.
 
 A container build is in the `Dockerfile`. It installs the same pinned binaries, keeps the Apache license files under `/usr/local/share/agentguard/licenses`, and listens on port 8080.

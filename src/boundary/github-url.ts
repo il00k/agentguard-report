@@ -9,7 +9,12 @@ export type ParseRepoResult =
   | { ok: true; repo: PublicRepo }
   | { ok: false; error: string };
 
-const NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+function isGitHubName(value: string): boolean {
+  if (value.length === 0 || value.length > 100 || value === "." || value === "..") {
+    return false;
+  }
+  return /^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(value);
+}
 
 function hasForbiddenCharacter(value: string): boolean {
   if (value.includes("\\") || value.includes("@") || value.includes("%")) {
@@ -63,7 +68,7 @@ export function parsePublicGitHubRepo(raw: string): ParseRepoResult {
   if (repo.endsWith(".git")) {
     repo = repo.slice(0, -4);
   }
-  if (!NAME.test(owner) || !NAME.test(repo)) {
+  if (!isGitHubName(owner) || !isGitHubName(repo)) {
     return fail("That owner or repository name is not accepted.");
   }
   return {

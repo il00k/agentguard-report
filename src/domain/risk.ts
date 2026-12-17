@@ -29,7 +29,7 @@ export function scoreRisk(severities: Severity[]): Risk {
     label = "high";
   } else if (score >= 15) {
     label = "medium";
-  } else if (score > 0) {
+  } else if (score > 0 || severities.length > 0) {
     label = "low";
   }
   return { score, label, counts };

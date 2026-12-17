@@ -84,6 +84,23 @@ export function assertOutsideRepo(command: string, repoDir: string | undefined):
   return undefined;
 }
 
+const tracked = new Set<number>();
+
+export function stopTrackedChildren(): void {
+  for (const pid of tracked) {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // The process already exited.
+      }
+    }
+  }
+  tracked.clear();
+}
+
 export function runIsolated(request: IsolatedRequest, repoDir?: string): Promise<IsolatedResult> {
   const refused = assertOutsideRepo(request.command, repoDir);
   if (refused !== undefined) {
@@ -112,6 +129,9 @@ export function runIsolated(request: IsolatedRequest, repoDir?: string): Promise
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    if (child.pid !== undefined) {
+      tracked.add(child.pid);
+    }
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -180,6 +200,9 @@ export function runIsolated(request: IsolatedRequest, repoDir?: string): Promise
       });
     });
     child.on("close", (code) => {
+      if (child.pid !== undefined) {
+        tracked.delete(child.pid);
+      }
       if (overflow) {
         finish({
           ok: false,

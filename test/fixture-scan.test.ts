@@ -22,7 +22,7 @@ test("fixture scan covers planted agent, CI, code, dependency, and shell issues"
     trivyCacheDir: process.env.TRIVY_CACHE_DIR ?? path.join(root, "data", "trivy-cache"),
     now: new Date("2026-12-17T00:00:00.000Z"),
   }).finally(() => planted.cleanup());
-  assert.equal(report.id, "fixture--planted-agent");
+  assert.equal(report.id, ".sample--planted-agent");
   for (const finding of report.findings) {
     assert.ok(finding.owasp.top10.length > 0);
     assert.ok(finding.owasp.llm.length > 0);

@@ -9,6 +9,15 @@ import { resolveBinary } from "../process/which.ts";
 import { log } from "../log.ts";
 import { captureServerError } from "../observability/sentry.ts";
 import { FetchError, fetchPublicRepo } from "../scan/fetch-repo.ts";
+
+export class ScanBusy extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ScanBusy";
+  }
+}
+
+export const DEFAULT_SCAN_LIMIT = 2;
 import { scanDirectory } from "../scan/pipeline.ts";
 import type { ReportStore } from "../store/reports.ts";
 
@@ -17,6 +26,7 @@ export type AppDeps = {
   rulesDir: string;
   trivyCacheDir: string;
   webDir: string;
+  maxConcurrentScans?: number;
 };
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -75,6 +85,10 @@ async function scanUrl(url: string, deps: AppDeps): Promise<Report> {
   const existing = inflight.get(id);
   if (existing) {
     return existing;
+  }
+  const limit = deps.maxConcurrentScans ?? DEFAULT_SCAN_LIMIT;
+  if (inflight.size >= limit) {
+    throw new ScanBusy("Too many scans are already running. Try this repository again in a moment.");
   }
   const pending = scanOne(parsed.repo, id, deps).finally(() => {
     inflight.delete(id);
@@ -201,6 +215,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       const report = await scanUrl(payload.url, deps);
       sendJson(res, 200, report);
     } catch (error) {
+      if (error instanceof ScanBusy) {
+        sendJson(res, 429, { error: error.message });
+        return;
+      }
       if (error instanceof FetchError) {
         sendJson(res, 422, { error: error.message });
         return;

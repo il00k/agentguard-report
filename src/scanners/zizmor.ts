@@ -8,7 +8,7 @@ export const zizmorPlugin: ScannerPlugin = {
     const run = await runEngine({
       binaryName: "zizmor",
       versionArgs: ["--version"],
-      scanArgs: ["--offline", "--format=sarif", "--persona=regular", "--color=never", "."],
+      scanArgs: ["--offline", "--no-ignores", "--format=sarif", "--persona=regular", "--color=never", "."],
       context,
       timeoutMs: 45_000,
       acceptExit: (code) => code === 0,

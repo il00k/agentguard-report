@@ -4,6 +4,10 @@ import { runEngine } from "./run-engine.ts";
 import { runIsolated } from "../process/run-isolated.ts";
 import { resolveBinary } from "../process/which.ts";
 
+export function trivyFailureNeedsDbRetry(detail: string): boolean {
+  return /database|vuln db|vulnerability db/i.test(detail);
+}
+
 function trivyArgs(context: { repoDir: string; trivyCacheDir: string }, scanners: string): string[] {
   return [
     "fs",
@@ -18,6 +22,8 @@ function trivyArgs(context: { repoDir: string; trivyCacheDir: string }, scanners
     "--skip-version-check",
     "--skip-dirs",
     ".git",
+    "--ignorefile=",
+    "--secret-config=",
     "--cache-dir",
     context.trivyCacheDir,
     context.repoDir,
@@ -41,7 +47,7 @@ export const trivyPlugin: ScannerPlugin = {
       acceptExit: (code) => code === 0,
       parse: (stdout) => parseTrivy(stdout, context.repoDir),
     });
-    if (full.status.state === "ok" || full.status.state === "timeout") {
+    if (full.status.state === "ok" || full.status.state === "timeout" || !trivyFailureNeedsDbRetry(full.status.detail)) {
       return full;
     }
     const retry = await runIsolated(

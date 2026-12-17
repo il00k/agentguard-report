@@ -33,6 +33,12 @@ export function readSnippet(repoDir: string, repoPath: string, startLine: number
     return "[snippet withheld because this file looks like a secret store]";
   }
   const root = path.resolve(repoDir);
+  let rootReal = root;
+  try {
+    rootReal = fs.realpathSync(root);
+  } catch {
+    rootReal = root;
+  }
   const absolute = path.resolve(root, repoPath);
   let real = absolute;
   try {
@@ -40,7 +46,7 @@ export function readSnippet(repoDir: string, repoPath: string, startLine: number
   } catch {
     return "[snippet unavailable]";
   }
-  const relative = path.relative(root, real);
+  const relative = path.relative(rootReal, real);
   if (relative.startsWith("..") || path.isAbsolute(relative)) {
     return "[snippet withheld because the path escapes the checkout]";
   }

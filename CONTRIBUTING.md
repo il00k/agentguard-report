@@ -41,4 +41,4 @@ Put an original rule in `rules/agentguard.yml`. Give it `agentguard-top10`, `age
 
 ## Reports
 
-A GitHub scan is stored at `owner--repo`. Scanning the same repository again replaces that row. The sample fixture uses `fixture--planted-agent`.
+A GitHub scan is stored at `owner--repo`. Scanning the same repository again replaces that row. The sample fixture uses `.sample--planted-agent`, which cannot collide with a GitHub owner.

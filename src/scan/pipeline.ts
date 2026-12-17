@@ -5,8 +5,8 @@ import { explainFindings, type ExplainInput } from "../domain/explain.ts";
 import { ENGINE_IDS, reportIdFor, type EngineId, type EngineStatus, type Finding, type Report, type ReportSource } from "../domain/model.ts";
 import { normalizeFindings } from "../domain/normalize.ts";
 import { scoreRisk } from "../domain/risk.ts";
+import { failed, type ScanContext } from "../scanners/plugin.ts";
 import { scannerPlugins } from "../scanners/registry.ts";
-import type { ScanContext } from "../scanners/plugin.ts";
 
 const emptyStatus = (detail: string): EngineStatus => ({
   state: "skipped",
@@ -35,7 +35,7 @@ export async function scanDirectory(input: {
   now?: Date;
   explain?: (findings: ExplainInput[]) => Promise<Map<string, { source: "grok" | "fallback"; impact: string; fix: string }>>;
 }): Promise<Report> {
-  const owner = input.source.kind === "github" ? input.source.owner : "fixture";
+  const owner = input.source.kind === "github" ? input.source.owner : ".sample";
   const repo = input.source.kind === "github" ? input.source.repo : input.source.name;
   const id = reportIdFor(owner, repo);
   if (id === undefined) {
@@ -49,7 +49,16 @@ export async function scanDirectory(input: {
       rulesDir: input.rulesDir,
       trivyCacheDir: input.trivyCacheDir,
     };
-    const runs = await Promise.all(scannerPlugins().map(async (plugin) => [plugin.id, await plugin.scan(context)] as const));
+    const runs = await Promise.all(
+      scannerPlugins().map(async (plugin) => {
+        try {
+          return [plugin.id, await plugin.scan(context)] as const;
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : "engine failed";
+          return [plugin.id, failed(detail, 0)] as const;
+        }
+      }),
+    );
     const engines = blankEngines();
     const raw = [];
     for (const [engineId, run] of runs) {

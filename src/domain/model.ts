@@ -3,14 +3,19 @@ declare const reportIdBrand: unique symbol;
 export type ReportId = string & { readonly [reportIdBrand]: "ReportId" };
 
 const REPORT_ID =
-  /^[a-z0-9](?:[a-z0-9._-]{0,99})--[a-z0-9](?:[a-z0-9._-]{0,99})$/;
+  /^[a-z0-9._][a-z0-9._-]{0,99}--[a-z0-9._][a-z0-9._-]{0,99}$/;
 
 export function isReportId(value: string): value is ReportId {
   return REPORT_ID.test(value);
 }
 
 export function reportIdFor(owner: string, repo: string): ReportId | undefined {
-  const id = `${owner.toLowerCase()}--${repo.toLowerCase()}`;
+  const left = owner.toLowerCase();
+  const right = repo.toLowerCase();
+  if (left === "." || left === ".." || right === "." || right === "..") {
+    return undefined;
+  }
+  const id = `${left}--${right}`;
   return isReportId(id) ? id : undefined;
 }
 
