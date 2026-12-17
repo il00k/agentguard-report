@@ -1,22 +1,27 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolveBinary } from "../src/process/which.ts";
+import { materializePlantedFixture } from "../src/scan/fixture.ts";
 import { scanDirectory } from "../src/scan/pipeline.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const requireEngines = process.env.AGENTGUARD_REQUIRE_ENGINES === "1";
 
 test("fixture scan covers planted agent, CI, code, dependency, and shell issues", { timeout: 180_000 }, async () => {
+  const committedLock = path.join(root, "fixtures", "planted-agent", "package-lock.json");
+  assert.equal(fs.existsSync(committedLock), false);
+  const planted = await materializePlantedFixture(root);
   const report = await scanDirectory({
-    repoDir: path.join(root, "fixtures", "planted-agent"),
+    repoDir: planted.dir,
     source: { kind: "fixture", name: "planted-agent" },
     commitSha: null,
     rulesDir: path.join(root, "rules"),
-    trivyCacheDir: path.join(root, "data", "trivy-cache"),
+    trivyCacheDir: process.env.TRIVY_CACHE_DIR ?? path.join(root, "data", "trivy-cache"),
     now: new Date("2026-12-17T00:00:00.000Z"),
-  });
+  }).finally(() => planted.cleanup());
   assert.equal(report.id, "fixture--planted-agent");
   for (const finding of report.findings) {
     assert.ok(finding.owasp.top10.length > 0);
@@ -53,7 +58,8 @@ test("fixture scan covers planted agent, CI, code, dependency, and shell issues"
     assert.equal(rules.has("agentguard.js-llm-to-shell"), true);
   });
   expectEngine("trivy", () => {
-    assert.equal([...rules].some((rule) => rule.startsWith("CVE-") || rule.startsWith("secret:") || rule.startsWith("DS-")), true);
+    assert.equal([...rules].some((rule) => rule.startsWith("CVE-")), true);
+    assert.equal([...rules].some((rule) => rule.startsWith("secret:") || rule.startsWith("DS-")), true);
   });
   expectEngine("shellcheck", () => {
     assert.equal(rules.has("SC2086"), true);

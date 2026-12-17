@@ -4,6 +4,7 @@ import { log } from "./log.ts";
 import { createApp } from "./http/server.ts";
 import { initSentry } from "./observability/sentry.ts";
 import { packageRoot } from "./paths.ts";
+import { materializePlantedFixture } from "./scan/fixture.ts";
 import { scanDirectory } from "./scan/pipeline.ts";
 import { refreshTrivyDb } from "./scan/trivy-db.ts";
 import { isReportId } from "./domain/model.ts";
@@ -23,16 +24,20 @@ async function seedSample(store: ReturnType<typeof openStore>): Promise<void> {
   if (store.get(id) && process.env.AGENTGUARD_RESCAN_SAMPLES !== "1") {
     return;
   }
-  const fixture = path.join(root, "fixtures", "planted-agent");
-  const report = await scanDirectory({
-    repoDir: fixture,
-    source: { kind: "fixture", name: "planted-agent" },
-    commitSha: null,
-    rulesDir: path.join(root, "rules"),
-    trivyCacheDir,
-  });
-  store.save(report);
-  log("sample", { id: report.id, findings: report.findings.length });
+  const planted = await materializePlantedFixture(root);
+  try {
+    const report = await scanDirectory({
+      repoDir: planted.dir,
+      source: { kind: "fixture", name: "planted-agent" },
+      commitSha: null,
+      rulesDir: path.join(root, "rules"),
+      trivyCacheDir,
+    });
+    store.save(report);
+    log("sample", { id: report.id, findings: report.findings.length });
+  } finally {
+    await planted.cleanup();
+  }
 }
 
 async function main(): Promise<void> {

@@ -53,4 +53,6 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.33.4 --activate
           pnpm install --frozen-lockfile
+          mkdir -p data/trivy-cache
+          trivy fs --download-db-only --cache-dir data/trivy-cache
           AGENTGUARD_REQUIRE_ENGINES=1 pnpm test
