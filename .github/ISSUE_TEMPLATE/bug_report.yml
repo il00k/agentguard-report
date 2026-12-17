@@ -1,0 +1,26 @@
+name: Bug report
+description: A scan, report, or page did something wrong.
+title: "Bug: "
+labels: []
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what the app did.
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: Repository URL
+      description: Public GitHub URL, if the bug is a scan. Do not include secrets.
+    validations:
+      required: false
+  - type: textarea
+    id: engines
+    attributes:
+      label: Engine status
+      description: Copy the engine badges from the report, or say the scan never finished.
+    validations:
+      required: false

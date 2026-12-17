@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AgentGuard Report</title>
+    <link rel="icon" href="/assets/favicon.svg" />
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#audit">Skip to the audit form</a>
+    <header class="top">
+      <a class="mark" href="/">AgentGuard Report</a>
+      <p class="top-note">Public GitHub repositories. Read-only.</p>
+    </header>
+    <main>
+      <section class="hero" id="audit">
+        <div class="hero-copy">
+          <p class="kicker">Repo-open attack surface</p>
+          <h1>Audit a repository before you open it.</h1>
+          <blockquote>
+            Before you clone, fork, or open an untrusted GitHub repo in Claude Code, Cursor, or Codex—paste its URL to statically audit the full repo-open, CI, and code attack surface (agent configs &amp; skills, GitHub Actions workflows, shell scripts, dependencies/IaC/secrets, and code) in one shareable Grok-explained report.
+          </blockquote>
+          <form id="scan-form">
+            <label for="repo-url">Public GitHub repository URL</label>
+            <div class="url-row">
+              <input id="repo-url" name="url" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://github.com/owner/repo" required />
+              <button id="scan-button" type="submit">Audit repository</button>
+            </div>
+            <p id="scan-status" class="status" role="status"></p>
+            <p id="scan-error" class="error" role="alert"></p>
+          </form>
+        </div>
+        <aside class="coverage" aria-label="What a scan covers">
+          <h2>One report, five surfaces</h2>
+          <ol>
+            <li><strong>Agent configs and skills</strong><span>cfgaudit, with the repo's own config ignored</span></li>
+            <li><strong>GitHub Actions</strong><span>zizmor and actionlint</span></li>
+            <li><strong>Code and LLM sinks</strong><span>Opengrep and original rules</span></li>
+            <li><strong>Dependencies, IaC, secrets</strong><span>Trivy, with a cached vulnerability database</span></li>
+            <li><strong>Shell scripts</strong><span>shellcheck</span></li>
+          </ol>
+        </aside>
+      </section>
+      <section class="samples" aria-labelledby="samples-heading">
+        <div class="section-head">
+          <h2 id="samples-heading">Sample reports</h2>
+          <p>Open a finished report without waiting for a clone.</p>
+        </div>
+        <div id="sample-list" class="sample-list"></div>
+      </section>
+      <section class="compare" aria-labelledby="compare-heading">
+        <h2 id="compare-heading">Alongside cfgaudit</h2>
+        <div class="compare-grid">
+          <article>
+            <h3>cfgaudit</h3>
+            <p>An offline CLI, Docker image, and GitHub Action for agent configuration. Its site is static documentation. It does not host a web scanner.</p>
+            <p><a href="https://github.com/cfgaudit/cfgaudit">github.com/cfgaudit/cfgaudit</a></p>
+          </article>
+          <article>
+            <h3>AgentGuard Report</h3>
+            <p>Runs the unmodified cfgaudit binary as the agent-config engine, next to workflow, code, dependency, IaC, secret, and shell scanners. No install. A stable permalink per repository. One OWASP taxonomy. A plain-English explanation and a concrete fix on every finding.</p>
+          </article>
+        </div>
+      </section>
+    </main>
+    <footer class="foot">
+      <p>MIT licensed. Scanner binaries keep their own licenses and run as separate processes.</p>
+    </footer>
+    <script type="module" src="/assets/client.js"></script>
+  </body>
+</html>

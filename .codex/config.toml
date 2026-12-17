@@ -1,0 +1,7 @@
+# Codex currently ignores project-level skills.config (openai/codex#20210).
+# The binding opt-out for this repository is AGENTS.md.
+# These entries record the intended disable for a Codex release that honors them.
+
+[[skills.config]]
+name = "omarchy"
+enabled = false

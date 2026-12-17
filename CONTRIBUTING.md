@@ -1,0 +1,44 @@
+# Contributing
+
+## Run the app
+
+Install Node.js 22.13 or newer and pnpm 10.
+
+```bash
+pnpm install
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm start
+```
+
+`pnpm start` listens on port 8080. Open http://127.0.0.1:8080.
+
+Scanner binaries are optional for the unit tests. Install them when you want a fixture scan to exercise every engine:
+
+```bash
+./scripts/install-engines.sh --prefix "${HOME}/.local"
+export PATH="${HOME}/.local/bin:${PATH}"
+AGENTGUARD_REQUIRE_ENGINES=1 pnpm test
+```
+
+The script checks SHA-256 digests for cfgaudit 1.24.0, zizmor 1.33.1, actionlint 1.7.12, Opengrep 2.1.0, and Trivy 0.77.0. `shellcheck` comes from the OS package manager. Set `XAI_API_KEY` when you want Grok explanations. Without it, each finding uses the deterministic explanation.
+
+## Add a scanner
+
+1. Add a file under `src/scanners/` that exports a `ScannerPlugin`.
+2. Run the binary with `runEngine` or `runIsolated`. Pass an argument array. Do not build a shell command.
+3. Parse JSON or SARIF into `RawFinding` values.
+4. Register the plugin in `src/scanners/registry.ts`.
+5. Map its rule ids in `src/domain/owasp.ts` when the default engine tags are too coarse.
+6. Add a planted file under `fixtures/planted-agent/` and assert the rule id in `test/fixture-scan.test.ts`.
+
+Bandit and gosec fit this shape. They do not need a change to the normalizer, the store, or the report page.
+
+## Add a code rule
+
+Put an original rule in `rules/agentguard.yml`. Give it `agentguard-top10`, `agentguard-llm`, `agentguard-mcp`, and `fix` metadata. Do not copy rules from `semgrep-rules` or `opengrep-rules`.
+
+## Reports
+
+A GitHub scan is stored at `owner--repo`. Scanning the same repository again replaces that row. The sample fixture uses `fixture--planted-agent`.

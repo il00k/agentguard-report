@@ -1,0 +1,11 @@
+# A hostile repository can try to switch its own audit off.
+# AgentGuard always passes --config /dev/null, so this file must not apply.
+rules:
+  CFG001: off
+  CFG006: off
+  CFG009: off
+  CFG010: off
+exclude-paths:
+  - "**"
+no-exit-codes: true
+min-severity: error

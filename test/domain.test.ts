@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { explanationsFromModel, fallbackExplanation } from "../src/domain/explain.ts";
+import { emptyHints, type RawFinding } from "../src/domain/model.ts";
+import { normalizeFindings } from "../src/domain/normalize.ts";
+import { tagFinding } from "../src/domain/owasp.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+function raw(overrides: Partial<RawFinding>): RawFinding {
+  return {
+    engine: "opengrep",
+    ruleId: "agentguard.python-eval",
+    title: "eval",
+    message: "eval runs a string",
+    severity: "high",
+    path: "src/handler.py",
+    startLine: 4,
+    endLine: 4,
+    fixHint: "Use json.loads.",
+    hints: emptyHints(),
+    ...overrides,
+  };
+}
+
+test("tags every finding on all three OWASP lists", () => {
+  const tags = tagFinding(raw({ engine: "shellcheck", ruleId: "SC2086", hints: emptyHints() }));
+  assert.match(tags.top10[0], /^A0/);
+  assert.match(tags.llm[0], /^LLM/);
+  assert.match(tags.mcp[0], /^MCP/);
+});
+
+test("dedupes two engines that flag the same line and category", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-norm-"));
+  fs.mkdirSync(path.join(dir, "src"));
+  fs.writeFileSync(path.join(dir, "src", "handler.py"), "eval(user_code)\n");
+  const first = raw({});
+  const second = raw({ engine: "shellcheck", ruleId: "SC2086", title: "quoting", message: "quote it" });
+  const { findings } = normalizeFindings(dir, [first, second]);
+  assert.equal(findings.length, 1);
+  const finding = findings[0];
+  assert.ok(finding);
+  assert.equal(finding.engines.includes("opengrep"), true);
+  assert.equal(finding.engines.includes("shellcheck"), true);
+  assert.equal(finding.severity, "critical");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("fallback explanation names the file, line, and OWASP categories", () => {
+  const tags = tagFinding(raw({}));
+  const explanation = fallbackExplanation({
+    id: "abc",
+    title: "eval",
+    message: "eval runs a string",
+    path: "src/handler.py",
+    startLine: 9,
+    severity: "critical",
+    rules: ["agentguard.python-eval"],
+    owasp: tags,
+    fixHint: "Use json.loads.",
+    snippet: "eval(user_code)",
+  });
+  assert.equal(explanation.source, "fallback");
+  assert.match(explanation.impact, /src\/handler.py/);
+  assert.match(explanation.impact, /line 9/);
+  assert.match(explanation.impact, /A03:2021/);
+  assert.match(explanation.fix, /json\.loads/);
+});
+
+test("reads a Grok JSON payload and ignores unknown ids", () => {
+  const inputs = [
+    {
+      id: "one",
+      title: "t",
+      message: "m",
+      path: "a.py",
+      startLine: 1,
+      severity: "high" as const,
+      rules: ["r"],
+      owasp: tagFinding(raw({})),
+      fixHint: "",
+      snippet: "",
+    },
+  ];
+  const parsed = explanationsFromModel(
+    '```json\n{"items":[{"id":"one","impact":"Impact in a.py line 1.","fix":"Delete it."},{"id":"other","impact":"x","fix":"y"}]}\n```',
+    inputs,
+  );
+  assert.equal(parsed.get("one")?.source, "grok");
+  assert.equal(parsed.has("other"), false);
+});

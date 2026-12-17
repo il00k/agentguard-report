@@ -1,0 +1,19 @@
+name: Feature request
+description: A scanner, rule, or report change.
+title: "Request: "
+labels: []
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What a visitor cannot do today.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: Change
+      description: What the report or page should do after the change.
+    validations:
+      required: true

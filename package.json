@@ -1,0 +1,29 @@
+{
+  "name": "agentguard-report",
+  "version": "1.0.0",
+  "description": "Paste a public GitHub URL. Get a shareable static audit of the repo-open, CI, and code attack surface.",
+  "type": "module",
+  "license": "MIT",
+  "private": false,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "packageManager": "pnpm@10.33.4",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.web.json",
+    "lint": "eslint .",
+    "test": "AGENTGUARD_DISABLE_GROK=1 node --experimental-strip-types --test --test-reporter spec test/*.test.ts",
+    "start": "tsc -p tsconfig.web.json && node --experimental-strip-types src/index.ts"
+  },
+  "dependencies": {
+    "@sentry/node": "^10.32.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^22.19.3",
+    "eslint": "^9.39.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.1"
+  }
+}
