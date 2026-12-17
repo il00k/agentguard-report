@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findingFixPrompt, plainTitle, reportFixPrompt, type PromptFinding } from "../src/domain/fix-prompt.ts";
+import {
+  findingFixPrompt,
+  incompleteScanners,
+  omissionSentence,
+  plainTitle,
+  reportFixPrompt,
+  type PromptFinding,
+} from "../src/domain/fix-prompt.ts";
 
 function finding(overrides: Partial<PromptFinding> = {}): PromptFinding {
   return {
@@ -55,4 +62,27 @@ test("the report prompt stays in severity order and says when it is filtered", (
   const criticalAt = prompt.indexOf("critical:");
   const lowAt = prompt.indexOf("low:");
   assert.ok(criticalAt >= 0 && lowAt > criticalAt);
+});
+
+test("a truncated report says how many findings were left out", () => {
+  assert.equal(omissionSentence(400, 0), null);
+  assert.match(omissionSentence(400, 12) ?? "", /12 more were left out/);
+  const prompt = reportFixPrompt({
+    repoLabel: "acme/widgets",
+    findings: [finding()],
+    filtered: false,
+    omitted: 12,
+  });
+  assert.match(prompt, /12 additional findings were left out/);
+});
+
+test("failed and missing scanners are called out, quiet skips are not", () => {
+  const gaps = incompleteScanners([
+    { name: "trivy", state: "failed", detail: "database missing" },
+    { name: "shellcheck", state: "skipped", detail: "no shell scripts" },
+    { name: "opengrep", state: "skipped", detail: "opengrep is not installed" },
+    { name: "zizmor", state: "timeout", detail: "engine exceeded its time limit" },
+    { name: "cfgaudit", state: "ok", detail: "cfgaudit 1.24.0" },
+  ]);
+  assert.deepEqual(gaps.map((engine) => engine.name), ["trivy", "opengrep", "zizmor"]);
 });

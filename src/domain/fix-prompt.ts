@@ -72,10 +72,33 @@ export function findingFixPrompt(input: { repoLabel: string; finding: PromptFind
   ].join("\n");
 }
 
+export type EngineNote = {
+  name: string;
+  state: string;
+  detail: string;
+};
+
+export function incompleteScanners(engines: EngineNote[]): EngineNote[] {
+  return engines.filter((engine) => {
+    if (engine.state === "failed" || engine.state === "timeout") {
+      return true;
+    }
+    return engine.state === "skipped" && /not installed/i.test(engine.detail);
+  });
+}
+
+export function omissionSentence(shown: number, omitted: number): string | null {
+  if (omitted <= 0) {
+    return null;
+  }
+  return `${String(shown)} findings are shown. ${String(omitted)} more were left out of this page and the copied prompt.`;
+}
+
 export function reportFixPrompt(input: {
   repoLabel: string;
   findings: PromptFinding[];
   filtered: boolean;
+  omitted?: number;
 }): string {
   const ordered = [...input.findings].sort((left, right) => {
     const bySeverity = SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity];
@@ -87,9 +110,13 @@ export function reportFixPrompt(input: {
     }
     return left.startLine - right.startLine;
   });
-  const note = input.filtered
+  const scope = input.filtered
     ? "This brief includes only the findings that match the current report filters."
-    : "This brief includes every finding in the report, highest severity first.";
+    : "This brief includes the findings kept in the report, highest severity first.";
+  const omitted = input.omitted ?? 0;
+  const note = omitted > 0
+    ? `${scope} ${String(omitted)} additional findings were left out of the report and are not in this brief.`
+    : scope;
   const sections = ordered.map((finding, index) => {
     const steps = fixSteps(finding.explanation.fix)
       .map((step, stepIndex) => `${String(stepIndex + 1)}. ${step}`)

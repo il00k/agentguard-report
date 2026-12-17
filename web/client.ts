@@ -1,5 +1,7 @@
 import {
   findingFixPrompt,
+  incompleteScanners,
+  omissionSentence,
   plainTitle,
   reportFixPrompt,
   whyItMatters,
@@ -28,6 +30,7 @@ type Report = {
   risk: { label: string; counts: Record<Severity, number> };
   engines: Record<string, EngineStatus>;
   findings: Finding[];
+  omittedFindings: number;
 };
 
 const SEVERITY_TABS = ["all", "critical", "high", "medium", "low"] as const;
@@ -116,7 +119,11 @@ function wireForm(): void {
 function actionLine(report: Report): string {
   const critical = count(report, "critical");
   const high = count(report, "high");
+  const incomplete = incompleteScanners(engineNotes(report));
   if (critical + high === 0) {
+    if (report.findings.length === 0 && incomplete.length > 0) {
+      return "Scanners did not all finish, so an empty list is not a clean result.";
+    }
     return report.findings.length === 0
       ? "Nothing in this scan needs action."
       : "No critical or high issues. Review the remaining findings when you have time.";
@@ -145,6 +152,19 @@ function renderReport(report: Report): void {
   const intro = el("div");
   intro.append(el("h1", undefined, label));
   intro.append(el("p", undefined, actionLine(report)));
+  const omitted = omissionSentence(report.findings.length, report.omittedFindings ?? 0);
+  if (omitted) {
+    intro.append(el("p", "status", omitted));
+  }
+  const gaps = incompleteScanners(engineNotes(report));
+  if (gaps.length > 0) {
+    const note = el("details", "meta");
+    note.append(el("summary", undefined, `${String(gaps.length)} scanner${gaps.length === 1 ? "" : "s"} did not finish`));
+    for (const engine of gaps) {
+      note.append(el("p", "meta", `${engine.name}: ${engine.state}. ${engine.detail}`));
+    }
+    intro.append(note);
+  }
   const tools = el("div", "action-tools");
   const copyAll = el("button", "primary", "Copy all fixes as agent prompt");
   copyAll.type = "button";
@@ -169,7 +189,12 @@ function renderReport(report: Report): void {
   const filtered = () => filter.severity !== "all" || filter.engine !== "all" || filter.owasp !== "all" || filter.query.trim().length > 0;
 
   copyAll.addEventListener("click", () => {
-    const prompt = reportFixPrompt({ repoLabel: label, findings: visible().map(toPrompt), filtered: filtered() });
+    const prompt = reportFixPrompt({
+      repoLabel: label,
+      findings: visible().map(toPrompt),
+      filtered: filtered(),
+      omitted: report.omittedFindings ?? 0,
+    });
     void copyText(copyAll, prompt, "Copy all fixes as agent prompt");
   });
   share.addEventListener("click", () => {
@@ -237,6 +262,14 @@ function renderReport(report: Report): void {
 
   root.append(controls, list);
   redraw();
+}
+
+function engineNotes(report: Report): { name: string; state: string; detail: string }[] {
+  return Object.entries(report.engines).map(([name, status]) => ({
+    name,
+    state: status.state,
+    detail: status.detail,
+  }));
 }
 
 function owaspTags(findings: Finding[]): string[] {
