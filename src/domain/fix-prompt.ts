@@ -78,13 +78,18 @@ export type EngineNote = {
   detail: string;
 };
 
+function coverageIsPartial(engine: EngineNote): boolean {
+  if (engine.state === "failed" || engine.state === "timeout") {
+    return true;
+  }
+  if (engine.state === "skipped" && /not installed/i.test(engine.detail)) {
+    return true;
+  }
+  return /were not scanned|CVE checks skipped/i.test(engine.detail);
+}
+
 export function incompleteScanners(engines: EngineNote[]): EngineNote[] {
-  return engines.filter((engine) => {
-    if (engine.state === "failed" || engine.state === "timeout") {
-      return true;
-    }
-    return engine.state === "skipped" && /not installed/i.test(engine.detail);
-  });
+  return engines.filter(coverageIsPartial);
 }
 
 export function omissionSentence(shown: number, omitted: number): string | null {
@@ -99,6 +104,7 @@ export function reportFixPrompt(input: {
   findings: PromptFinding[];
   filtered: boolean;
   omitted?: number;
+  gaps?: EngineNote[];
 }): string {
   const ordered = [...input.findings].sort((left, right) => {
     const bySeverity = SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity];
@@ -117,6 +123,10 @@ export function reportFixPrompt(input: {
   const note = omitted > 0
     ? `${scope} ${String(omitted)} additional findings were left out of the report and are not in this brief.`
     : scope;
+  const gapLines = (input.gaps ?? []).map((engine) => `- ${engine.name} (${engine.state}): ${engine.detail}`);
+  const gapNote = gapLines.length > 0
+    ? ["This scan did not cover the whole repository:", ...gapLines].join("\n")
+    : "";
   const sections = ordered.map((finding, index) => {
     const steps = fixSteps(finding.explanation.fix)
       .map((step, stepIndex) => `${String(stepIndex + 1)}. ${step}`)
@@ -131,8 +141,9 @@ export function reportFixPrompt(input: {
   return [
     `Remediate the security findings in ${input.repoLabel}.`,
     note,
+    gapNote,
     "Work from Critical to Low. After each fix, verify it and add a regression test.",
     "",
     sections.join("\n\n"),
-  ].join("\n\n");
+  ].filter((part) => part.length > 0).join("\n\n");
 }

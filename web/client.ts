@@ -122,7 +122,7 @@ function actionLine(report: Report): string {
   const incomplete = incompleteScanners(engineNotes(report));
   if (critical + high === 0) {
     if (report.findings.length === 0 && incomplete.length > 0) {
-      return "Scanners did not all finish, so an empty list is not a clean result.";
+      return "This scan did not cover the whole repository, so an empty list is not a clean result.";
     }
     return report.findings.length === 0
       ? "Nothing in this scan needs action."
@@ -159,7 +159,7 @@ function renderReport(report: Report): void {
   const gaps = incompleteScanners(engineNotes(report));
   if (gaps.length > 0) {
     const note = el("details", "meta");
-    note.append(el("summary", undefined, `${String(gaps.length)} scanner${gaps.length === 1 ? "" : "s"} did not finish`));
+    note.append(el("summary", undefined, "Coverage is incomplete"));
     for (const engine of gaps) {
       note.append(el("p", "meta", `${engine.name}: ${engine.state}. ${engine.detail}`));
     }
@@ -194,6 +194,7 @@ function renderReport(report: Report): void {
       findings: visible().map(toPrompt),
       filtered: filtered(),
       omitted: report.omittedFindings ?? 0,
+      gaps: incompleteScanners(engineNotes(report)),
     });
     void copyText(copyAll, prompt, "Copy all fixes as agent prompt");
   });

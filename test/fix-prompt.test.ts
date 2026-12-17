@@ -83,6 +83,26 @@ test("failed and missing scanners are called out, quiet skips are not", () => {
     { name: "opengrep", state: "skipped", detail: "opengrep is not installed" },
     { name: "zizmor", state: "timeout", detail: "engine exceeded its time limit" },
     { name: "cfgaudit", state: "ok", detail: "cfgaudit 1.24.0" },
+    { name: "shellcheck-cap", state: "ok", detail: "shellcheck 0.10.0; 40 additional scripts were not scanned" },
+    { name: "trivy-cve", state: "ok", detail: "trivy 0.58.0; vulnerability database unavailable, CVE checks skipped" },
   ]);
-  assert.deepEqual(gaps.map((engine) => engine.name), ["trivy", "opengrep", "zizmor"]);
+  assert.deepEqual(
+    gaps.map((engine) => engine.name),
+    ["trivy", "opengrep", "zizmor", "shellcheck-cap", "trivy-cve"],
+  );
+});
+
+test("the copied brief names scanners that did not cover the repository", () => {
+  const prompt = reportFixPrompt({
+    repoLabel: "acme/widgets",
+    findings: [],
+    filtered: false,
+    gaps: [
+      { name: "shellcheck", state: "ok", detail: "40 additional scripts were not scanned" },
+      { name: "trivy", state: "ok", detail: "vulnerability database unavailable, CVE checks skipped" },
+    ],
+  });
+  assert.match(prompt, /did not cover the whole repository/);
+  assert.match(prompt, /scripts were not scanned/);
+  assert.match(prompt, /CVE checks skipped/);
 });
