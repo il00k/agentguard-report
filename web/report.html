@@ -7,12 +7,18 @@
     <link rel="icon" href="/assets/favicon.svg" />
     <link rel="stylesheet" href="/assets/styles.css" />
   </head>
-  <body>
+  <body class="report-page">
     <a class="skip" href="#findings">Skip to findings</a>
     <header class="top">
-      <a class="mark" href="/">AgentGuard Report</a>
+      <div class="frame bar">
+        <a class="mark" href="/">AgentGuard Report</a>
+        <nav class="nav" aria-label="Site">
+          <a href="/report/.sample--planted-agent">Sample report</a>
+          <a href="https://github.com/il00k/agentguard-report">GitHub</a>
+        </nav>
+      </div>
     </header>
-    <main id="report-root" class="report">
+    <main id="report-root" class="frame report">
       <p id="report-loading" class="status">Loading report…</p>
       <p id="report-error" class="error" role="alert"></p>
     </main>

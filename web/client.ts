@@ -202,52 +202,48 @@ function renderReport(report: Report): void {
     void copyText(share, window.location.href, "Share link");
   });
 
-  const redraw = () => {
-    controls.replaceChildren();
-    const tabs = el("div", "tabs");
-    for (const tab of SEVERITY_TABS) {
-      const amount = tab === "all" ? report.findings.length : count(report, tab);
-      const button = el("button", undefined, tab === "all" ? `All ${String(amount)}` : `${tab[0]?.toUpperCase() ?? ""}${tab.slice(1)} ${String(amount)}`);
-      button.type = "button";
-      button.setAttribute("aria-pressed", filter.severity === tab ? "true" : "false");
-      button.addEventListener("click", () => {
-        filter.severity = tab;
-        redraw();
-      });
-      tabs.append(button);
-    }
-    const engine = el("select");
-    engine.append(new Option("All engines", "all"));
-    for (const name of Object.keys(report.engines)) {
-      engine.append(new Option(name, name));
-    }
-    engine.value = filter.engine;
-    engine.addEventListener("change", () => {
-      filter.engine = engine.value;
-      redraw();
+  const tabs = el("div", "tabs");
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", "Severity");
+  for (const tab of SEVERITY_TABS) {
+    const button = el("button");
+    button.type = "button";
+    button.dataset.severity = tab;
+    button.addEventListener("click", () => {
+      filter.severity = tab;
+      sync();
     });
-    const owasp = el("select");
-    owasp.append(new Option("All OWASP", "all"));
-    for (const tag of owaspTags(report.findings)) {
-      owasp.append(new Option(tag, tag));
-    }
-    owasp.value = filter.owasp;
-    owasp.addEventListener("change", () => {
-      filter.owasp = owasp.value;
-      redraw();
-    });
-    const search = el("input");
-    search.type = "search";
-    search.placeholder = "Search findings";
-    search.value = filter.query;
-    search.setAttribute("aria-label", "Search findings");
-    search.addEventListener("input", () => {
-      filter.query = search.value;
-      drawFindings();
-    });
-    controls.append(tabs, engine, owasp, search);
-    drawFindings();
-  };
+    tabs.append(button);
+  }
+  const engine = el("select");
+  engine.setAttribute("aria-label", "Engine");
+  engine.append(new Option("All engines", "all"));
+  for (const name of Object.keys(report.engines)) {
+    engine.append(new Option(name, name));
+  }
+  engine.addEventListener("change", () => {
+    filter.engine = engine.value;
+    sync();
+  });
+  const owasp = el("select");
+  owasp.setAttribute("aria-label", "OWASP");
+  owasp.append(new Option("All OWASP", "all"));
+  for (const tag of owaspTags(report.findings)) {
+    owasp.append(new Option(tag, tag));
+  }
+  owasp.addEventListener("change", () => {
+    filter.owasp = owasp.value;
+    sync();
+  });
+  const search = el("input");
+  search.type = "search";
+  search.placeholder = "Search findings";
+  search.setAttribute("aria-label", "Search findings");
+  search.addEventListener("input", () => {
+    filter.query = search.value;
+    sync();
+  });
+  controls.append(tabs, engine, owasp, search);
 
   const drawFindings = () => {
     list.replaceChildren();
@@ -261,8 +257,22 @@ function renderReport(report: Report): void {
     }
   };
 
+  function sync(): void {
+    for (const tab of SEVERITY_TABS) {
+      const button = tabs.querySelector(`button[data-severity="${tab}"]`);
+      if (!(button instanceof HTMLButtonElement)) {
+        continue;
+      }
+      const amount = report.findings.filter((finding) => matches(finding, { ...filter, severity: tab })).length;
+      const name = tab === "all" ? "All" : `${tab[0]?.toUpperCase() ?? ""}${tab.slice(1)}`;
+      button.textContent = `${name} ${String(amount)}`;
+      button.setAttribute("aria-pressed", filter.severity === tab ? "true" : "false");
+    }
+    drawFindings();
+  }
+
   root.append(controls, list);
-  redraw();
+  sync();
 }
 
 function engineNotes(report: Report): { name: string; state: string; detail: string }[] {
@@ -322,19 +332,26 @@ function findingCard(repoLabelText: string, finding: Finding): HTMLElement {
   how.append(steps);
   card.append(how);
   const actions = el("div", "card-actions");
-  const copy = el("button", undefined, "Copy fix prompt");
+  const copy = el("button", "quiet", "Copy fix prompt");
   copy.type = "button";
   const prompt = findingFixPrompt({ repoLabel: repoLabelText, finding });
   copy.addEventListener("click", () => {
     void copyText(copy, prompt, "Copy fix prompt");
   });
-  actions.append(copy);
-  const preview = el("details", "preview");
-  preview.append(el("summary", undefined, "Preview prompt"));
-  const pre = el("pre");
+  const preview = el("button", "quiet", "Preview prompt");
+  preview.type = "button";
+  preview.setAttribute("aria-expanded", "false");
+  const pre = el("pre", "prompt");
+  pre.hidden = true;
   pre.textContent = prompt;
-  preview.append(pre);
-  card.append(actions, preview);
+  preview.addEventListener("click", () => {
+    const open = pre.hidden;
+    pre.hidden = !open;
+    preview.setAttribute("aria-expanded", open ? "true" : "false");
+    preview.textContent = open ? "Hide prompt" : "Preview prompt";
+  });
+  actions.append(copy, preview);
+  card.append(actions, pre);
   card.append(el("p", "why", whyItMatters(finding.explanation.impact)));
   if (finding.snippet.length > 0 && !finding.snippet.startsWith("[snippet")) {
     const code = el("details", "meta");
