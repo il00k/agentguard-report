@@ -1,3 +1,4 @@
+import os from "node:os";
 import { runIsolated } from "../process/run-isolated.ts";
 import { resolveBinary } from "../process/which.ts";
 import type { RawFinding } from "../domain/model.ts";
@@ -5,11 +6,12 @@ import { failed, skipped, succeeded, timedOut, type EngineRun, type ScanContext 
 
 const versions = new Map<string, Promise<string>>();
 
-async function toolVersion(binary: string, args: string[], homeDir: string): Promise<string> {
+async function toolVersion(binary: string, args: string[]): Promise<string> {
   const cached = versions.get(binary);
   if (cached) {
     return cached;
   }
+  const homeDir = os.tmpdir();
   const pending = runIsolated({
     command: binary,
     args,
@@ -18,17 +20,50 @@ async function toolVersion(binary: string, args: string[], homeDir: string): Pro
     timeoutMs: 8_000,
     maxOutputBytes: 20_000,
   }).then((result) => {
-    if (!result.ok) {
+    const forget = () => {
+      versions.delete(binary);
       return "unknown";
+    };
+    if (!result.ok || result.exitCode !== 0) {
+      return forget();
     }
     const line = `${result.stdout}\n${result.stderr}`
       .split("\n")
       .map((part) => part.trim())
       .find((part) => part.length > 0);
-    return line && line.length < 120 ? line : "unknown";
+    if (line === undefined || line.length >= 120) {
+      return forget();
+    }
+    return line;
   });
   versions.set(binary, pending);
   return pending;
+}
+
+function waitOrAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
+  if (signal === undefined) {
+    return work;
+  }
+  if (signal.aborted) {
+    return Promise.resolve(undefined);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(undefined);
+    };
+    signal.addEventListener("abort", onAbort);
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 export async function runEngine(options: {
@@ -46,8 +81,14 @@ export async function runEngine(options: {
   if (binary === undefined) {
     return skipped(`${options.binaryName} is not installed`);
   }
-  const version = await toolVersion(binary, options.versionArgs, options.context.homeDir);
   const started = Date.now();
+  const version = await waitOrAbort(
+    toolVersion(binary, options.versionArgs),
+    options.context.signal,
+  );
+  if (version === undefined || options.context.signal?.aborted) {
+    return timedOut(Date.now() - started);
+  }
   const result = await runIsolated(
     {
       command: binary,
@@ -57,12 +98,13 @@ export async function runEngine(options: {
       timeoutMs: options.timeoutMs,
       maxOutputBytes: 8_000_000,
       extraEnv: options.extraEnv,
+      signal: options.context.signal,
     },
     options.context.repoDir,
   );
   const durationMs = Date.now() - started;
   if (!result.ok) {
-    return result.reason === "timeout" ? timedOut(durationMs) : failed(result.detail, durationMs);
+    return result.reason === "timeout" || result.reason === "aborted" ? timedOut(durationMs) : failed(result.detail, durationMs);
   }
   if (!options.acceptExit(result.exitCode)) {
     const lines = result.stderr

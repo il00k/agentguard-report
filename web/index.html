@@ -31,6 +31,19 @@
           <p id="scan-status" class="status" role="status"></p>
           <p id="scan-error" class="error" role="alert"></p>
         </form>
+        <details class="byok" id="byok">
+          <summary>Bring your own xAI key</summary>
+          <div class="byok-body">
+            <p id="byok-how"></p>
+            <p id="byok-scope"></p>
+            <p id="byok-wipe"></p>
+            <label for="xai-key">xAI API key</label>
+            <div class="byok-row">
+              <input id="xai-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
+              <button id="byok-clear" class="quiet" type="button">Clear key</button>
+            </div>
+          </div>
+        </details>
         <p class="secondary"><a class="sample-cta" id="sample-link" href="/report/.sample--planted-agent">Open the sample report</a></p>
       </section>
       <section class="checks">

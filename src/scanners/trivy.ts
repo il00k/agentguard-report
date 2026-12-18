@@ -59,11 +59,12 @@ export const trivyPlugin: ScannerPlugin = {
         timeoutMs: 60_000,
         maxOutputBytes: 8_000_000,
         extraEnv: { TRIVY_CACHE_DIR: context.trivyCacheDir },
+        signal: context.signal,
       },
       context.repoDir,
     );
     if (!retry.ok) {
-      return retry.reason === "timeout" ? timedOut(retry.durationMs) : failed(retry.detail, retry.durationMs);
+      return retry.reason === "timeout" || retry.reason === "aborted" ? timedOut(retry.durationMs) : failed(retry.detail, retry.durationMs);
     }
     if (retry.exitCode !== 0) {
       return failed("trivy could not scan this repository", retry.durationMs);

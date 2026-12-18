@@ -1,14 +1,37 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { parsePublicGitHubRepo } from "../boundary/github-url.ts";
+import { parsePublicGitHubRepo, type PublicRepo } from "../boundary/github-url.ts";
 import { isRecord } from "../boundary/json.ts";
+import {
+  BYOK_CAPS,
+  BYOK_HEADER,
+  ByokLimited,
+  ByokRunCanceled,
+  ByokTableFull,
+  byokHeaderOnlyMessage,
+  byokShapeMessage,
+  byokTimeoutMessage,
+  clientAddress,
+  createByokRateGate,
+  noteForByokUse,
+  queryCarriesSecret,
+  readByokHeader,
+  recordCarriesSecret,
+  scrubError,
+  scrubText,
+  type ByokRateGate,
+  type GrokUse,
+  type KeyLease,
+} from "../domain/byok.ts";
 import { reportToSarif } from "../domain/sarif-export.ts";
 import { ENGINE_IDS, isReportId, reportIdFor, type Report, type ReportId } from "../domain/model.ts";
 import { resolveBinary } from "../process/which.ts";
 import { log } from "../log.ts";
 import { captureServerError } from "../observability/sentry.ts";
 import { FetchError, fetchPublicRepo } from "../scan/fetch-repo.ts";
+import { scanDirectory } from "../scan/pipeline.ts";
+import { parseReport, type ReportStore } from "../store/reports.ts";
 
 export class ScanBusy extends Error {
   constructor(message: string) {
@@ -18,8 +41,15 @@ export class ScanBusy extends Error {
 }
 
 export const DEFAULT_SCAN_LIMIT = 2;
-import { scanDirectory } from "../scan/pipeline.ts";
-import type { ReportStore } from "../store/reports.ts";
+
+export type ScanExecution = {
+  repo: PublicRepo;
+  id: ReportId;
+  deps: AppDeps;
+  byok?: KeyLease;
+  signal?: AbortSignal;
+  onGrok?: (use: GrokUse) => void;
+};
 
 export type AppDeps = {
   store: ReportStore;
@@ -27,6 +57,11 @@ export type AppDeps = {
   trivyCacheDir: string;
   webDir: string;
   maxConcurrentScans?: number;
+  byokRunTimeoutMs?: number;
+  byokRateGate?: ByokRateGate;
+  now?: () => number;
+  executeScan?: (input: ScanExecution) => Promise<Report>;
+  onServerError?: (error: unknown) => void;
 };
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -38,6 +73,55 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 
 const inflight = new Map<string, Promise<Report>>();
+let activeScans = 0;
+let rateGate = createByokRateGate();
+
+function currentGate(deps: AppDeps): ByokRateGate {
+  return deps.byokRateGate ?? rateGate;
+}
+
+function dropHeader(req: http.IncomingMessage, name: string): string | string[] | undefined {
+  const value = req.headers[name];
+  delete req.headers[name];
+  const raw = req.rawHeaders;
+  for (let index = raw.length - 2; index >= 0; index -= 2) {
+    if (raw[index]?.toLowerCase() === name) {
+      raw.splice(index, 2);
+    }
+  }
+  return value;
+}
+
+function scrubReport(report: Report, secret: string | undefined): Report | undefined {
+  if (secret === undefined) {
+    return report;
+  }
+  const json = JSON.stringify(report);
+  if (!json.includes(secret)) {
+    return report;
+  }
+  try {
+    return parseReport(JSON.parse(scrubText(json, secret)) as unknown);
+  } catch {
+    return undefined;
+  }
+}
+
+function withRunCap(work: Promise<Report>, ms: number, abort: () => void): Promise<Report> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      abort();
+      reject(new ByokRunCanceled());
+    }, ms);
+  });
+  return Promise.race([work, timeout]).finally(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+    void work.catch(() => undefined);
+  });
+}
 
 function send(res: http.ServerResponse, status: number, body: string, type: string): void {
   res.writeHead(status, { "content-type": type, ...SECURITY_HEADERS });
@@ -73,7 +157,11 @@ async function readBody(req: http.IncomingMessage, limit: number): Promise<strin
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function scanUrl(url: string, deps: AppDeps): Promise<Report> {
+async function scanUrl(
+  url: string,
+  deps: AppDeps,
+  args: { byok?: KeyLease; signal?: AbortSignal; onGrok?: (use: GrokUse) => void; clientIp: string },
+): Promise<Report> {
   const parsed = parsePublicGitHubRepo(url);
   if (!parsed.ok) {
     throw new FetchError(parsed.error);
@@ -82,40 +170,82 @@ async function scanUrl(url: string, deps: AppDeps): Promise<Report> {
   if (id === undefined) {
     throw new FetchError("That repository name is not accepted.");
   }
-  const existing = inflight.get(id);
-  if (existing) {
-    return existing;
+  if (args.byok === undefined) {
+    const existing = inflight.get(id);
+    if (existing) {
+      return existing;
+    }
   }
   const limit = deps.maxConcurrentScans ?? DEFAULT_SCAN_LIMIT;
-  if (inflight.size >= limit) {
+  if (activeScans >= limit) {
     throw new ScanBusy("Too many scans are already running. Try this repository again in a moment.");
   }
-  const pending = scanOne(parsed.repo, id, deps).finally(() => {
-    inflight.delete(id);
+  if (args.byok !== undefined) {
+    const admission = currentGate(deps).allow(args.clientIp, (deps.now ?? Date.now)());
+    if (admission === "address") {
+      throw new ByokLimited();
+    }
+    if (admission === "table") {
+      throw new ByokTableFull();
+    }
+  }
+  activeScans += 1;
+  const run = deps.executeScan ?? scanOne;
+  const pending = run({
+    repo: parsed.repo,
+    id,
+    deps,
+    byok: args.byok,
+    signal: args.signal,
+    onGrok: args.onGrok,
+  }).finally(() => {
+    activeScans -= 1;
+    if (args.byok === undefined) {
+      inflight.delete(id);
+    }
   });
-  inflight.set(id, pending);
+  if (args.byok === undefined) {
+    inflight.set(id, pending);
+  }
   return pending;
 }
 
-async function scanOne(
-  repo: { owner: string; repo: string; htmlUrl: string; cloneUrl: string },
-  id: ReportId,
-  deps: AppDeps,
-): Promise<Report> {
-  const fetched = await fetchPublicRepo(repo);
+async function scanOne(input: ScanExecution): Promise<Report> {
+  let fetched: Awaited<ReturnType<typeof fetchPublicRepo>>;
   try {
+    fetched = await fetchPublicRepo(input.repo, input.signal);
+  } catch (error) {
+    if (input.signal?.aborted) {
+      throw new ByokRunCanceled();
+    }
+    throw error;
+  }
+  try {
+    if (input.signal?.aborted) {
+      throw new ByokRunCanceled();
+    }
     const report = await scanDirectory({
       repoDir: fetched.repoDir,
-      source: { kind: "github", url: repo.htmlUrl, owner: repo.owner, repo: repo.repo },
+      source: { kind: "github", url: input.repo.htmlUrl, owner: input.repo.owner, repo: input.repo.repo },
       commitSha: fetched.commitSha,
-      rulesDir: deps.rulesDir,
-      trivyCacheDir: deps.trivyCacheDir,
+      rulesDir: input.deps.rulesDir,
+      trivyCacheDir: input.deps.trivyCacheDir,
+      byok: input.byok,
+      signal: input.signal,
+      onGrok: input.onGrok,
     });
-    if (report.id !== id) {
+    if (report.id !== input.id) {
       throw new Error("report id did not match the repository");
     }
-    deps.store.save(report);
-    log("scan", { id, findings: report.findings.length, risk: report.risk.label });
+    if (input.signal?.aborted) {
+      throw new ByokRunCanceled();
+    }
+    log("scan", {
+      id: input.id,
+      findings: report.findings.length,
+      risk: report.risk.label,
+      byok: input.byok !== undefined,
+    });
     return report;
   } finally {
     await fetched.cleanup();
@@ -195,37 +325,114 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     return;
   }
   if (method === "POST" && url.pathname === "/api/scans") {
-    const body = await readBody(req, 4_096);
-    if (body === undefined) {
-      sendJson(res, 413, { error: "Request body is too large." });
+    if (queryCarriesSecret(url)) {
+      dropHeader(req, BYOK_HEADER);
+      sendJson(res, 400, { error: byokHeaderOnlyMessage() });
       return;
     }
-    let payload: unknown;
+    const header = readByokHeader(dropHeader(req, BYOK_HEADER));
+    if (header.state === "invalid") {
+      sendJson(res, 400, { error: byokShapeMessage() });
+      return;
+    }
+    const lease = header.state === "present" ? header.lease : undefined;
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!res.writableFinished) {
+        controller.abort();
+        lease?.release();
+      }
+    };
+    if (lease) {
+      res.on("close", onClose);
+      if (res.closed) {
+        onClose();
+      }
+    }
     try {
-      payload = JSON.parse(body);
-    } catch {
-      sendJson(res, 400, { error: "Send JSON with a url field." });
-      return;
-    }
-    if (!isRecord(payload) || typeof payload.url !== "string") {
-      sendJson(res, 400, { error: "Send JSON with a url field." });
-      return;
-    }
-    try {
-      const report = await scanUrl(payload.url, deps);
-      sendJson(res, 200, report);
+      let body = await readBody(req, 4_096);
+      if (body === undefined) {
+        sendJson(res, 413, { error: "Request body is too large." });
+        return;
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(body);
+      } catch {
+        sendJson(res, 400, { error: "Send JSON with a url field." });
+        return;
+      }
+      if (isRecord(payload) && recordCarriesSecret(payload)) {
+        body = "";
+        sendJson(res, 400, { error: byokHeaderOnlyMessage() });
+        return;
+      }
+      if (!isRecord(payload) || typeof payload.url !== "string") {
+        sendJson(res, 400, { error: "Send JSON with a url field." });
+        return;
+      }
+      if (lease && (controller.signal.aborted || res.closed)) {
+        onClose();
+        if (!res.headersSent) {
+          sendJson(res, 408, { error: byokTimeoutMessage() });
+        }
+        return;
+      }
+      let use: GrokUse | undefined;
+      const scan = scanUrl(payload.url, deps, {
+        byok: lease,
+        signal: lease ? controller.signal : undefined,
+        onGrok: (next) => {
+          use = next;
+        },
+        clientIp: clientAddress(req.socket.remoteAddress),
+      });
+      const report = lease
+        ? await withRunCap(scan, deps.byokRunTimeoutMs ?? BYOK_CAPS.runTimeoutMs, () => controller.abort())
+        : await scan;
+      if (controller.signal.aborted) {
+        throw new ByokRunCanceled();
+      }
+      const secret = lease?.read();
+      const clean = scrubReport(report, secret);
+      const note = noteForByokUse(use);
+      const responseBody = clean && note ? { ...clean, grokNote: note } : clean;
+      const encoded = responseBody ? JSON.stringify(responseBody) : "";
+      if (!clean || !responseBody || (secret !== undefined && (JSON.stringify(clean).includes(secret) || encoded.includes(secret)))) {
+        sendJson(res, 500, { error: "The scan failed before a report could be saved." });
+        return;
+      }
+      deps.store.save(clean);
+      send(res, 200, encoded, "application/json; charset=utf-8");
     } catch (error) {
-      if (error instanceof ScanBusy) {
-        sendJson(res, 429, { error: error.message });
+      const cleaned = scrubError(error, lease?.read());
+      if (cleaned instanceof ByokRunCanceled) {
+        sendJson(res, 408, { error: cleaned.message });
         return;
       }
-      if (error instanceof FetchError) {
-        sendJson(res, 422, { error: error.message });
+      if (cleaned instanceof ByokLimited || cleaned instanceof ByokTableFull) {
+        sendJson(res, 429, { error: cleaned.message });
         return;
       }
-      log("scan-error", { name: error instanceof Error ? error.name : "error" });
-      await captureServerError(error);
-      sendJson(res, 500, { error: "The scan failed before a report could be saved." });
+      if (cleaned instanceof ScanBusy) {
+        sendJson(res, 429, { error: cleaned.message });
+        return;
+      }
+      if (cleaned instanceof FetchError) {
+        sendJson(res, 422, { error: cleaned.message });
+        return;
+      }
+      log("scan-error", { name: cleaned instanceof Error ? cleaned.name : "error" });
+      const reportError = deps.onServerError ?? captureServerError;
+      await reportError(cleaned);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: "The scan failed before a report could be saved." });
+      }
+    } finally {
+      if (lease) {
+        res.off("close", onClose);
+      }
+      lease?.release();
     }
     return;
   }
@@ -266,4 +473,6 @@ export function createApp(deps: AppDeps): http.Server {
 
 export function resetInflight(): void {
   inflight.clear();
+  activeScans = 0;
+  rateGate = createByokRateGate();
 }

@@ -5,6 +5,7 @@ export type ScanContext = {
   homeDir: string;
   rulesDir: string;
   trivyCacheDir: string;
+  signal?: AbortSignal;
 };
 
 export type EngineRun = {
