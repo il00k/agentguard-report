@@ -201,7 +201,7 @@ test("the caps are one sentence the page and the docs share", () => {
   assert.match(sentence, new RegExp(String(BYOK_CAPS.maxLlmCalls)));
   assert.match(sentence, new RegExp(String(BYOK_CAPS.maxRunsPerIp)));
   const copy = byokCopy();
-  assert.match(copy.wipe, new RegExp(sentence.replace(/[.]/g, "\\.")));
+  assert.ok(copy.wipe.includes(sentence));
   for (const file of ["README.md", "SECURITY.md"]) {
     const text = fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
     assert.match(text, /X-AgentGuard-XAI-Key/);
@@ -355,7 +355,7 @@ test("the scan response and the database omit the visitor key on success and on 
       assert.equal(response.status, 200);
       assert.equal(text.includes(KEY), false);
       assert.match(text, /\[redacted\]/);
-      assert.match(text, new RegExp(byokRejectedNote().replace(/[.]/g, "\\.")));
+      assert.ok(text.includes(byokRejectedNote()));
       const saved = app.store.get(sampleReport().id);
       assert.equal(JSON.stringify(saved).includes(KEY), false);
       assert.equal(JSON.stringify(saved).includes("grokNote"), false);
