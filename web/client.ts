@@ -203,7 +203,7 @@ function renderReport(report: Report): void {
   });
 
   const tabs = el("div", "tabs");
-  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("role", "group");
   tabs.setAttribute("aria-label", "Severity");
   for (const tab of SEVERITY_TABS) {
     const button = el("button");

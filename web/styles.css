@@ -173,6 +173,7 @@ button:disabled { opacity: 0.55; cursor: progress; }
 }
 .tabs {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 2px;
   padding: 3px;
@@ -202,10 +203,16 @@ button:disabled { opacity: 0.55; cursor: progress; }
   background: var(--card);
   color: var(--ink);
   padding: 0 12px;
-  width: 168px;
-  max-width: 168px;
+  width: 148px;
+  max-width: 100%;
+  flex: 0 1 148px;
 }
-.controls input[type="search"] { font-family: var(--sans); }
+.controls input[type="search"] {
+  font-family: var(--sans);
+  flex: 1 1 160px;
+  min-width: 140px;
+  width: 160px;
+}
 .controls select:focus, .controls input[type="search"]:focus {
   outline: 2px solid #94a3b8;
   outline-offset: 1px;
@@ -269,13 +276,17 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .secondary-tools { flex-wrap: wrap; }
   .controls { display: grid; }
   .tabs { flex-wrap: wrap; width: auto; overflow: visible; }
-  .controls select, .controls input[type="search"] { width: 100%; max-width: none; }
+  .controls select, .controls input[type="search"] { width: 100%; max-width: none; flex: 1 1 auto; min-width: 0; }
 }
-@media (min-width: 721px) {
+@media (min-width: 960px) {
   .controls {
     display: grid;
-    grid-template-columns: max-content 148px 148px minmax(0, 1fr);
+    grid-template-columns: max-content minmax(120px, 148px) minmax(120px, 148px) minmax(140px, 1fr);
     align-items: center;
   }
-  .controls select, .controls input[type="search"] { width: 100%; max-width: none; }
+  .controls select, .controls input[type="search"] {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+  }
 }

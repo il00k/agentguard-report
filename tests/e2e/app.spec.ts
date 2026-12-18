@@ -170,6 +170,26 @@ test.describe("desktop", () => {
     });
     expect(tops.length).toBe(4);
     expect(new Set(tops).size).toBe(1);
+    const filterTops = await page.locator(".controls > *").evaluateAll((nodes) => {
+      return nodes.map((node) => Math.round(node.getBoundingClientRect().top));
+    });
+    expect(filterTops.length).toBe(4);
+    expect(Math.max(...filterTops) - Math.min(...filterTops)).toBeLessThanOrEqual(4);
+  });
+});
+
+test.describe("tablet", () => {
+  test.use({ viewport: { width: 768, height: 1024 } });
+
+  test("filters stay reachable", async ({ page }) => {
+    await openSample(page);
+    await noOverflow(page);
+    const search = page.getByLabel("Search findings");
+    await expect(search).toBeVisible();
+    const box = await search.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box?.width ?? 0).toBeGreaterThan(80);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(768);
   });
 });
 
