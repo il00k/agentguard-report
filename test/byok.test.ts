@@ -15,8 +15,10 @@ import {
   byokRateMessage,
   byokRejectedNote,
   byokShapeMessage,
+  byokTableMessage,
   byokTimeoutMessage,
   createByokRateGate,
+  type ByokRateGate,
   leaseKey,
   parseXaiKey,
   queryCarriesSecret,
@@ -148,6 +150,7 @@ async function harness(options?: {
   execute?: (input: ScanExecution) => Promise<Report>;
   timeoutMs?: number;
   maxConcurrentScans?: number;
+  gate?: ByokRateGate;
 }): Promise<Harness> {
   resetInflight();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-byok-"));
@@ -161,7 +164,7 @@ async function harness(options?: {
     webDir: path.join(dir, "web"),
     maxConcurrentScans: options?.maxConcurrentScans,
     byokRunTimeoutMs: options?.timeoutMs,
-    byokRateGate: createByokRateGate(),
+    byokRateGate: options?.gate ?? createByokRateGate(),
     executeScan: async (execution) => {
       calls.push(execution);
       if (options?.execute) {
@@ -330,11 +333,11 @@ test("the lease drops the key and the header parser refuses query and body field
   const gate = createByokRateGate();
   const start = 1_000_000;
   for (let index = 0; index < BYOK_CAPS.maxRunsPerIp; index += 1) {
-    assert.equal(gate.allow("203.0.113.5", start + index), true);
+    assert.equal(gate.allow("203.0.113.5", start + index), "allow");
   }
-  assert.equal(gate.allow("203.0.113.5", start + 10), false);
-  assert.equal(gate.allow("203.0.113.9", start + 10), true);
-  assert.equal(gate.allow("203.0.113.5", start + BYOK_CAPS.ipWindowMs + 11), true);
+  assert.equal(gate.allow("203.0.113.5", start + 10), "address");
+  assert.equal(gate.allow("203.0.113.9", start + 10), "allow");
+  assert.equal(gate.allow("203.0.113.5", start + BYOK_CAPS.ipWindowMs + 11), "allow");
 });
 
 test("the scan response and the database omit the visitor key on success and on failure", async () => {
@@ -704,17 +707,73 @@ test("a timed-out visitor scan frees its concurrency slot", async () => {
 test("a full rate map does not forget an address that has used its allowance", () => {
   const gate = createByokRateGate(BYOK_CAPS, 2);
   const start = 5_000_000;
-  assert.equal(gate.allow("old", start), true);
+  assert.equal(gate.allow("old", start), "allow");
   for (let index = 0; index < BYOK_CAPS.maxRunsPerIp; index += 1) {
-    assert.equal(gate.allow("held", start + BYOK_CAPS.ipWindowMs + index), true);
+    assert.equal(gate.allow("held", start + BYOK_CAPS.ipWindowMs + index), "allow");
   }
   const full = start + BYOK_CAPS.ipWindowMs + 10;
-  assert.equal(gate.allow("held", full), false);
-  assert.equal(gate.allow("fresh", full), true);
-  assert.equal(gate.allow("held", full), false);
-  assert.equal(gate.allow("another", full), false);
-  assert.equal(gate.allow("held", full), false);
+  assert.equal(gate.allow("held", full), "address");
+  assert.equal(gate.allow("fresh", full), "allow");
+  assert.equal(gate.allow("held", full), "address");
+  assert.equal(gate.allow("another", full), "table");
+  assert.equal(gate.allow("held", full), "address");
   const later = full + BYOK_CAPS.ipWindowMs + 1;
-  assert.equal(gate.allow("later", later), true);
-  assert.equal(gate.allow("held", later), true);
+  assert.equal(gate.allow("later", later), "allow");
+  assert.equal(gate.allow("held", later), "allow");
+});
+
+test("a full address table does not say the new address used its own allowance", async () => {
+  const gate = createByokRateGate(BYOK_CAPS, 1);
+  assert.equal(gate.allow("203.0.113.8", Date.now()), "allow");
+  const app = await harness({ gate });
+  try {
+    const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
+      body: JSON.stringify({ url: REPO_URL }),
+    });
+    const text = await response.text();
+    assert.equal(response.status, 429);
+    assert.equal(text, JSON.stringify({ error: byokTableMessage() }));
+    assert.equal(text.includes("has used"), false);
+    assert.equal(app.calls.length, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a disconnect while the body is still arriving does not keep the key", async () => {
+  let held = false;
+  const app = await harness({
+    execute: (execution) => new Promise((_resolve, reject) => {
+      held = true;
+      const timer = setTimeout(() => reject(new Error("the scan kept running")), 1_000);
+      execution.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        held = false;
+        reject(new ByokRunCanceled());
+      }, { once: true });
+    }),
+  });
+  try {
+    const body = JSON.stringify({ url: REPO_URL });
+    const request = http.request({
+      host: "127.0.0.1",
+      port: app.port,
+      path: "/api/scans",
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body) + 20,
+        [BYOK_HEADER]: KEY,
+      },
+    });
+    request.on("error", () => undefined);
+    request.end(body);
+    request.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(held, false);
+  } finally {
+    await app.close();
+  }
 });

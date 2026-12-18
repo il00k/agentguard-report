@@ -8,8 +8,10 @@ import {
   BYOK_HEADER,
   ByokLimited,
   ByokRunCanceled,
+  ByokTableFull,
   byokHeaderOnlyMessage,
   byokShapeMessage,
+  byokTimeoutMessage,
   clientAddress,
   createByokRateGate,
   noteForByokUse,
@@ -178,8 +180,14 @@ async function scanUrl(
   if (activeScans >= limit) {
     throw new ScanBusy("Too many scans are already running. Try this repository again in a moment.");
   }
-  if (args.byok !== undefined && !currentGate(deps).allow(args.clientIp, (deps.now ?? Date.now)())) {
-    throw new ByokLimited();
+  if (args.byok !== undefined) {
+    const admission = currentGate(deps).allow(args.clientIp, (deps.now ?? Date.now)());
+    if (admission === "address") {
+      throw new ByokLimited();
+    }
+    if (admission === "table") {
+      throw new ByokTableFull();
+    }
   }
   activeScans += 1;
   const run = deps.executeScan ?? scanOne;
@@ -322,31 +330,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       sendJson(res, 400, { error: byokHeaderOnlyMessage() });
       return;
     }
-    let body = await readBody(req, 4_096);
-    if (body === undefined) {
-      dropHeader(req, BYOK_HEADER);
-      sendJson(res, 413, { error: "Request body is too large." });
-      return;
-    }
-    let payload: unknown;
-    try {
-      payload = JSON.parse(body);
-    } catch {
-      dropHeader(req, BYOK_HEADER);
-      sendJson(res, 400, { error: "Send JSON with a url field." });
-      return;
-    }
-    if (isRecord(payload) && recordCarriesSecret(payload)) {
-      body = "";
-      dropHeader(req, BYOK_HEADER);
-      sendJson(res, 400, { error: byokHeaderOnlyMessage() });
-      return;
-    }
-    if (!isRecord(payload) || typeof payload.url !== "string") {
-      dropHeader(req, BYOK_HEADER);
-      sendJson(res, 400, { error: "Send JSON with a url field." });
-      return;
-    }
     const header = readByokHeader(dropHeader(req, BYOK_HEADER));
     if (header.state === "invalid") {
       sendJson(res, 400, { error: byokShapeMessage() });
@@ -362,8 +345,39 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     };
     if (lease) {
       res.on("close", onClose);
+      if (res.closed) {
+        onClose();
+      }
     }
     try {
+      let body = await readBody(req, 4_096);
+      if (body === undefined) {
+        sendJson(res, 413, { error: "Request body is too large." });
+        return;
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(body);
+      } catch {
+        sendJson(res, 400, { error: "Send JSON with a url field." });
+        return;
+      }
+      if (isRecord(payload) && recordCarriesSecret(payload)) {
+        body = "";
+        sendJson(res, 400, { error: byokHeaderOnlyMessage() });
+        return;
+      }
+      if (!isRecord(payload) || typeof payload.url !== "string") {
+        sendJson(res, 400, { error: "Send JSON with a url field." });
+        return;
+      }
+      if (lease && (controller.signal.aborted || res.closed)) {
+        onClose();
+        if (!res.headersSent) {
+          sendJson(res, 408, { error: byokTimeoutMessage() });
+        }
+        return;
+      }
       let use: GrokUse | undefined;
       const scan = scanUrl(payload.url, deps, {
         byok: lease,
@@ -396,7 +410,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         sendJson(res, 408, { error: cleaned.message });
         return;
       }
-      if (cleaned instanceof ByokLimited) {
+      if (cleaned instanceof ByokLimited || cleaned instanceof ByokTableFull) {
         sendJson(res, 429, { error: cleaned.message });
         return;
       }

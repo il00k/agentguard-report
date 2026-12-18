@@ -5,7 +5,7 @@ import { failed, skipped, succeeded, timedOut, type EngineRun, type ScanContext 
 
 const versions = new Map<string, Promise<string>>();
 
-async function toolVersion(binary: string, args: string[], homeDir: string, signal?: AbortSignal): Promise<string> {
+async function toolVersion(binary: string, args: string[], homeDir: string): Promise<string> {
   const cached = versions.get(binary);
   if (cached) {
     return cached;
@@ -17,12 +17,8 @@ async function toolVersion(binary: string, args: string[], homeDir: string, sign
     homeDir,
     timeoutMs: 8_000,
     maxOutputBytes: 20_000,
-    signal,
   }).then((result) => {
     if (!result.ok) {
-      if (result.reason === "aborted") {
-        versions.delete(binary);
-      }
       return "unknown";
     }
     const line = `${result.stdout}\n${result.stderr}`
@@ -33,6 +29,32 @@ async function toolVersion(binary: string, args: string[], homeDir: string, sign
   });
   versions.set(binary, pending);
   return pending;
+}
+
+function waitOrAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
+  if (signal === undefined) {
+    return work;
+  }
+  if (signal.aborted) {
+    return Promise.resolve(undefined);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(undefined);
+    };
+    signal.addEventListener("abort", onAbort);
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 export async function runEngine(options: {
@@ -50,8 +72,14 @@ export async function runEngine(options: {
   if (binary === undefined) {
     return skipped(`${options.binaryName} is not installed`);
   }
-  const version = await toolVersion(binary, options.versionArgs, options.context.homeDir, options.context.signal);
   const started = Date.now();
+  const version = await waitOrAbort(
+    toolVersion(binary, options.versionArgs, options.context.homeDir),
+    options.context.signal,
+  );
+  if (version === undefined || options.context.signal?.aborted) {
+    return timedOut(Date.now() - started);
+  }
   const result = await runIsolated(
     {
       command: binary,

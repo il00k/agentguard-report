@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { runIsolated } from "../src/process/run-isolated.ts";
+import { runEngine } from "../src/scanners/run-engine.ts";
 import { assertTreeSafe, TreeRejected } from "../src/scan/tree.ts";
 
 test("runs a tool without a shell and keeps argument text literal", async () => {
@@ -43,6 +44,55 @@ test("an aborted scan stops the child process", async () => {
     assert.ok(result.durationMs < 2_000);
   }
   fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("canceling one scan does not poison the shared version probe", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-probe-"));
+  const name = "agverprobe";
+  const script = path.join(dir, name);
+  fs.writeFileSync(script, "#!/bin/sh\nif [ \"${1:-}\" = scan ]; then printf '[]\\n'; exit 0; fi\nsleep 0.4\nprintf 'probe-ok\\n'\n");
+  fs.chmodSync(script, 0o755);
+  const previous = process.env.AGENTGUARD_ENGINES;
+  process.env.AGENTGUARD_ENGINES = dir;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-probe-home-"));
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-probe-repo-"));
+  const controller = new AbortController();
+  try {
+    const canceled = runEngine({
+      binaryName: name,
+      versionArgs: [],
+      scanArgs: ["scan"],
+      context: { repoDir: repo, homeDir: home, rulesDir: dir, trivyCacheDir: dir, signal: controller.signal },
+      timeoutMs: 5_000,
+      acceptExit: (code) => code === 0,
+      parse: () => [],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const shared = runEngine({
+      binaryName: name,
+      versionArgs: [],
+      scanArgs: ["scan"],
+      context: { repoDir: repo, homeDir: home, rulesDir: dir, trivyCacheDir: dir },
+      timeoutMs: 5_000,
+      acceptExit: (code) => code === 0,
+      parse: () => [],
+    });
+    controller.abort();
+    const first = await canceled;
+    assert.equal(first.status.state, "timeout");
+    const second = await shared;
+    assert.equal(second.status.state, "ok");
+    assert.equal(second.status.detail, "probe-ok");
+  } finally {
+    if (previous === undefined) {
+      delete process.env.AGENTGUARD_ENGINES;
+    } else {
+      process.env.AGENTGUARD_ENGINES = previous;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 test("stops a tool that exceeds its time limit", async () => {

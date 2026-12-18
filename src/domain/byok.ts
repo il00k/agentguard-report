@@ -56,6 +56,13 @@ export class ByokLimited extends Error {
   }
 }
 
+export class ByokTableFull extends Error {
+  constructor() {
+    super(byokTableMessage());
+    this.name = "ByokTableFull";
+  }
+}
+
 export function byokCapSentence(caps: ByokCaps = BYOK_CAPS): string {
   const runSeconds = Math.round(caps.runTimeoutMs / 1000);
   const llmSeconds = Math.round(caps.llmTimeoutMs / 1000);
@@ -82,6 +89,10 @@ export function byokHeaderOnlyMessage(): string {
 export function byokRateMessage(caps: ByokCaps = BYOK_CAPS): string {
   const hours = Math.round(caps.ipWindowMs / 3_600_000);
   return `This address has used ${String(caps.maxRunsPerIp)} bring-your-own-key scans in ${String(hours)} hour. Scan without a key, or wait for the hour to pass.`;
+}
+
+export function byokTableMessage(): string {
+  return "Bring-your-own-key scans are at capacity. Scan without a key, or try again later.";
 }
 
 export function byokTimeoutMessage(caps: ByokCaps = BYOK_CAPS): string {
@@ -211,20 +222,22 @@ export function clientAddress(remote: string | undefined): string {
   return mapped.length > 128 ? "unknown" : mapped;
 }
 
+export type ByokAdmission = "allow" | "address" | "table";
+
 export type ByokRateGate = {
-  allow(ip: string, now: number): boolean;
+  allow(ip: string, now: number): ByokAdmission;
 };
 
 export function createByokRateGate(caps: ByokCaps = BYOK_CAPS, maxAddresses = 4096): ByokRateGate {
   const hits = new Map<string, number[]>();
   const liveStamps = (stamps: number[], windowStart: number) => stamps.filter((stamp) => stamp > windowStart);
   return {
-    allow(ip: string, now: number): boolean {
+    allow(ip: string, now: number): ByokAdmission {
       const windowStart = now - caps.ipWindowMs;
       const recent = liveStamps(hits.get(ip) ?? [], windowStart);
       if (recent.length >= caps.maxRunsPerIp) {
         hits.set(ip, recent);
-        return false;
+        return "address";
       }
       if (!hits.has(ip) && hits.size >= maxAddresses) {
         for (const [address, stamps] of hits) {
@@ -237,11 +250,11 @@ export function createByokRateGate(caps: ByokCaps = BYOK_CAPS, maxAddresses = 40
         }
       }
       if (!hits.has(ip) && hits.size >= maxAddresses) {
-        return false;
+        return "table";
       }
       recent.push(now);
       hits.set(ip, recent);
-      return true;
+      return "allow";
     },
   };
 }
