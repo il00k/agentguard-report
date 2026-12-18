@@ -203,7 +203,15 @@ async function scanUrl(
 }
 
 async function scanOne(input: ScanExecution): Promise<Report> {
-  const fetched = await fetchPublicRepo(input.repo);
+  let fetched: Awaited<ReturnType<typeof fetchPublicRepo>>;
+  try {
+    fetched = await fetchPublicRepo(input.repo, input.signal);
+  } catch (error) {
+    if (input.signal?.aborted) {
+      throw new ByokRunCanceled();
+    }
+    throw error;
+  }
   try {
     if (input.signal?.aborted) {
       throw new ByokRunCanceled();
@@ -346,14 +354,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     }
     const lease = header.state === "present" ? header.lease : undefined;
     const controller = new AbortController();
-    let settled = false;
     const onClose = () => {
-      if (!settled) {
+      if (!res.writableFinished) {
         controller.abort();
+        lease?.release();
       }
     };
     if (lease) {
-      req.on("close", onClose);
+      res.on("close", onClose);
     }
     try {
       let use: GrokUse | undefined;
@@ -381,7 +389,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         return;
       }
       deps.store.save(clean);
-      settled = true;
       send(res, 200, encoded, "application/json; charset=utf-8");
     } catch (error) {
       const cleaned = scrubError(error, lease?.read());
@@ -408,9 +415,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         sendJson(res, 500, { error: "The scan failed before a report could be saved." });
       }
     } finally {
-      settled = true;
       if (lease) {
-        req.off("close", onClose);
+        res.off("close", onClose);
       }
       lease?.release();
     }

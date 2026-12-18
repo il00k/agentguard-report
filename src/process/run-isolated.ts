@@ -10,6 +10,7 @@ export type IsolatedRequest = {
   maxOutputBytes: number;
   homeDir: string;
   extraEnv?: Record<string, string>;
+  signal?: AbortSignal;
 };
 
 export type IsolatedResult =
@@ -22,7 +23,7 @@ export type IsolatedResult =
     }
   | {
       ok: false;
-      reason: "timeout" | "spawn" | "output-limit" | "refused";
+      reason: "timeout" | "spawn" | "output-limit" | "refused" | "aborted";
       detail: string;
       stdout: string;
       stderr: string;
@@ -113,6 +114,16 @@ export function runIsolated(request: IsolatedRequest, repoDir?: string): Promise
       durationMs: 0,
     });
   }
+  if (request.signal?.aborted) {
+    return Promise.resolve({
+      ok: false,
+      reason: "aborted",
+      detail: "stopped because the scan was canceled",
+      stdout: "",
+      stderr: "",
+      durationMs: 0,
+    });
+  }
   const started = Date.now();
   return new Promise((resolve) => {
     const usePrlimit = process.platform === "linux" && fs.existsSync("/usr/bin/prlimit");
@@ -143,6 +154,7 @@ export function runIsolated(request: IsolatedRequest, repoDir?: string): Promise
       }
       settled = true;
       clearTimeout(timer);
+      request.signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
 
@@ -167,6 +179,22 @@ export function runIsolated(request: IsolatedRequest, repoDir?: string): Promise
         durationMs: Date.now() - started,
       });
     }, request.timeoutMs);
+
+    const onAbort = () => {
+      killGroup();
+      finish({
+        ok: false,
+        reason: "aborted",
+        detail: "stopped because the scan was canceled",
+        stdout,
+        stderr,
+        durationMs: Date.now() - started,
+      });
+    };
+    request.signal?.addEventListener("abort", onAbort);
+    if (request.signal?.aborted) {
+      onAbort();
+    }
 
     const take = (current: string, chunk: Buffer): string => {
       if (current.length >= request.maxOutputBytes) {

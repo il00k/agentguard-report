@@ -47,11 +47,15 @@ export async function scanDirectory(input: {
   }
   const homeDir = await fs.mkdtemp(path.join(os.tmpdir(), "agentguard-home-"));
   try {
+    if (input.signal?.aborted) {
+      throw new ByokRunCanceled();
+    }
     const context: ScanContext = {
       repoDir: input.repoDir,
       homeDir,
       rulesDir: input.rulesDir,
       trivyCacheDir: input.trivyCacheDir,
+      signal: input.signal,
     };
     const runs = await Promise.all(
       scannerPlugins().map(async (plugin) => {

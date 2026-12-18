@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import type { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +8,7 @@ import test from "node:test";
 import {
   BYOK_CAPS,
   BYOK_HEADER,
+  ByokRunCanceled,
   byokCapSentence,
   byokCopy,
   byokHeaderOnlyMessage,
@@ -25,6 +27,7 @@ import {
 import { explainFindings, type ExplainInput } from "../src/domain/explain.ts";
 import { reportIdFor, type Report } from "../src/domain/model.ts";
 import { createApp, resetInflight, type ScanExecution } from "../src/http/server.ts";
+import { runIsolated } from "../src/process/run-isolated.ts";
 import { openStore, type ReportStore } from "../src/store/reports.ts";
 
 const KEY = "xai-test-fixture-key-0001";
@@ -591,4 +594,127 @@ test("a visitor scan does not reuse an in-flight scan, and the reverse is also t
   } finally {
     await app.close();
   }
+});
+
+test("closing the response before it finishes aborts the scan and drops the key", async () => {
+  let lease: KeyLease | undefined;
+  let signal: AbortSignal | undefined;
+  let markStarted: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const app = await harness({
+    execute: (execution) => new Promise((_resolve, reject) => {
+      lease = execution.byok;
+      signal = execution.signal;
+      markStarted();
+      const timer = setTimeout(() => reject(new Error("the scan was not aborted")), 2_000);
+      execution.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(new ByokRunCanceled());
+      }, { once: true });
+    }),
+  });
+  try {
+    const body = JSON.stringify({ url: REPO_URL });
+    const request = http.request({
+      host: "127.0.0.1",
+      port: app.port,
+      path: "/api/scans",
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body),
+        [BYOK_HEADER]: KEY,
+      },
+    });
+    request.on("error", () => undefined);
+    request.end(body);
+    await started;
+    request.destroy();
+    const deadline = Date.now() + 1_000;
+    while (lease?.read() !== undefined || signal?.aborted !== true) {
+      if (Date.now() > deadline) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    assert.equal(signal?.aborted, true);
+    assert.equal(lease?.read(), undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a timed-out visitor scan frees its concurrency slot", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-slot-"));
+  const app = await harness({
+    timeoutMs: 40,
+    maxConcurrentScans: 1,
+    execute: async (execution) => {
+      if (execution.signal === undefined) {
+        return sampleReport();
+      }
+      const result = await runIsolated({
+        command: "/bin/sleep",
+        args: ["30"],
+        cwd: home,
+        homeDir: home,
+        timeoutMs: 30_000,
+        maxOutputBytes: 1_000,
+        signal: execution.signal,
+      });
+      assert.equal(result.ok, false);
+      if (!result.ok) {
+        assert.equal(result.reason, "aborted");
+      }
+      return sampleReport();
+    },
+  });
+  try {
+    const first = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
+      body: JSON.stringify({ url: REPO_URL }),
+    });
+    assert.equal(first.status, 408);
+    await first.arrayBuffer();
+    let status = 0;
+    const deadline = Date.now() + 1_000;
+    while (Date.now() < deadline) {
+      const second = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: REPO_URL }),
+      });
+      status = second.status;
+      await second.arrayBuffer();
+      if (status !== 429) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(status, 200);
+  } finally {
+    await app.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a full rate map does not forget an address that has used its allowance", () => {
+  const gate = createByokRateGate(BYOK_CAPS, 2);
+  const start = 5_000_000;
+  assert.equal(gate.allow("old", start), true);
+  for (let index = 0; index < BYOK_CAPS.maxRunsPerIp; index += 1) {
+    assert.equal(gate.allow("held", start + BYOK_CAPS.ipWindowMs + index), true);
+  }
+  const full = start + BYOK_CAPS.ipWindowMs + 10;
+  assert.equal(gate.allow("held", full), false);
+  assert.equal(gate.allow("fresh", full), true);
+  assert.equal(gate.allow("held", full), false);
+  assert.equal(gate.allow("another", full), false);
+  assert.equal(gate.allow("held", full), false);
+  const later = full + BYOK_CAPS.ipWindowMs + 1;
+  assert.equal(gate.allow("later", later), true);
+  assert.equal(gate.allow("held", later), true);
 });

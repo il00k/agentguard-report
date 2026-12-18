@@ -5,7 +5,7 @@ import { failed, skipped, succeeded, timedOut, type EngineRun, type ScanContext 
 
 const versions = new Map<string, Promise<string>>();
 
-async function toolVersion(binary: string, args: string[], homeDir: string): Promise<string> {
+async function toolVersion(binary: string, args: string[], homeDir: string, signal?: AbortSignal): Promise<string> {
   const cached = versions.get(binary);
   if (cached) {
     return cached;
@@ -17,8 +17,12 @@ async function toolVersion(binary: string, args: string[], homeDir: string): Pro
     homeDir,
     timeoutMs: 8_000,
     maxOutputBytes: 20_000,
+    signal,
   }).then((result) => {
     if (!result.ok) {
+      if (result.reason === "aborted") {
+        versions.delete(binary);
+      }
       return "unknown";
     }
     const line = `${result.stdout}\n${result.stderr}`
@@ -46,7 +50,7 @@ export async function runEngine(options: {
   if (binary === undefined) {
     return skipped(`${options.binaryName} is not installed`);
   }
-  const version = await toolVersion(binary, options.versionArgs, options.context.homeDir);
+  const version = await toolVersion(binary, options.versionArgs, options.context.homeDir, options.context.signal);
   const started = Date.now();
   const result = await runIsolated(
     {
@@ -57,12 +61,13 @@ export async function runEngine(options: {
       timeoutMs: options.timeoutMs,
       maxOutputBytes: 8_000_000,
       extraEnv: options.extraEnv,
+      signal: options.context.signal,
     },
     options.context.repoDir,
   );
   const durationMs = Date.now() - started;
   if (!result.ok) {
-    return result.reason === "timeout" ? timedOut(durationMs) : failed(result.detail, durationMs);
+    return result.reason === "timeout" || result.reason === "aborted" ? timedOut(durationMs) : failed(result.detail, durationMs);
   }
   if (!options.acceptExit(result.exitCode)) {
     const lines = result.stderr

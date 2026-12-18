@@ -15,7 +15,7 @@ export class FetchError extends Error {
 
 const LIMITS = { maxFiles: 8_000, maxBytes: 50 * 1024 * 1024 };
 
-export async function fetchPublicRepo(repo: PublicRepo): Promise<{
+export async function fetchPublicRepo(repo: PublicRepo, signal?: AbortSignal): Promise<{
   repoDir: string;
   commitSha: string | null;
   cleanup: () => Promise<void>;
@@ -45,6 +45,7 @@ export async function fetchPublicRepo(repo: PublicRepo): Promise<{
       GIT_CONFIG_COUNT: "0",
       GCM_INTERACTIVE: "never",
     },
+    signal,
   });
   if (!cloned.ok || cloned.exitCode !== 0) {
     await cleanup();
@@ -71,6 +72,7 @@ export async function fetchPublicRepo(repo: PublicRepo): Promise<{
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_COUNT: "0",
     },
+    signal,
   });
   const commitSha = rev.ok && rev.exitCode === 0 ? rev.stdout.trim() : null;
   return { repoDir, commitSha: commitSha && /^[0-9a-f]{40}$/.test(commitSha) ? commitSha : null, cleanup };

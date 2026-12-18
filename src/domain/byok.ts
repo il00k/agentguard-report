@@ -215,24 +215,32 @@ export type ByokRateGate = {
   allow(ip: string, now: number): boolean;
 };
 
-export function createByokRateGate(caps: ByokCaps = BYOK_CAPS): ByokRateGate {
+export function createByokRateGate(caps: ByokCaps = BYOK_CAPS, maxAddresses = 4096): ByokRateGate {
   const hits = new Map<string, number[]>();
+  const liveStamps = (stamps: number[], windowStart: number) => stamps.filter((stamp) => stamp > windowStart);
   return {
     allow(ip: string, now: number): boolean {
       const windowStart = now - caps.ipWindowMs;
-      const recent = (hits.get(ip) ?? []).filter((stamp) => stamp > windowStart);
+      const recent = liveStamps(hits.get(ip) ?? [], windowStart);
       if (recent.length >= caps.maxRunsPerIp) {
         hits.set(ip, recent);
         return false;
       }
-      recent.push(now);
-      hits.set(ip, recent);
-      if (hits.size > 4096) {
-        const oldest = hits.keys().next().value;
-        if (oldest !== undefined) {
-          hits.delete(oldest);
+      if (!hits.has(ip) && hits.size >= maxAddresses) {
+        for (const [address, stamps] of hits) {
+          const live = liveStamps(stamps, windowStart);
+          if (live.length === 0) {
+            hits.delete(address);
+          } else {
+            hits.set(address, live);
+          }
         }
       }
+      if (!hits.has(ip) && hits.size >= maxAddresses) {
+        return false;
+      }
+      recent.push(now);
+      hits.set(ip, recent);
       return true;
     },
   };

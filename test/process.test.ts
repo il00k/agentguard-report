@@ -23,6 +23,28 @@ test("runs a tool without a shell and keeps argument text literal", async () => 
   fs.rmSync(home, { recursive: true, force: true });
 });
 
+test("an aborted scan stops the child process", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-home-"));
+  const controller = new AbortController();
+  const pending = runIsolated({
+    command: "/bin/sleep",
+    args: ["30"],
+    cwd: home,
+    homeDir: home,
+    timeoutMs: 30_000,
+    maxOutputBytes: 1_000,
+    signal: controller.signal,
+  });
+  setTimeout(() => controller.abort(), 30);
+  const result = await pending;
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.reason, "aborted");
+    assert.ok(result.durationMs < 2_000);
+  }
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 test("stops a tool that exceeds its time limit", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-home-"));
   const result = await runIsolated({
