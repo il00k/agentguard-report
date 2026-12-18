@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { BYOK_CAPS, ByokRunCanceled, type GrokUse, type KeyLease } from "../domain/byok.ts";
 import { explainFindings, type ExplainInput } from "../domain/explain.ts";
 import { ENGINE_IDS, reportIdFor, type EngineId, type EngineStatus, type Finding, type Report, type ReportSource } from "../domain/model.ts";
 import { normalizeFindings } from "../domain/normalize.ts";
@@ -34,6 +35,9 @@ export async function scanDirectory(input: {
   trivyCacheDir: string;
   now?: Date;
   explain?: (findings: ExplainInput[]) => Promise<Map<string, { source: "grok" | "fallback"; impact: string; fix: string }>>;
+  byok?: KeyLease;
+  signal?: AbortSignal;
+  onGrok?: (use: GrokUse) => void;
 }): Promise<Report> {
   const owner = input.source.kind === "github" ? input.source.owner : ".sample";
   const repo = input.source.kind === "github" ? input.source.repo : input.source.name;
@@ -71,6 +75,9 @@ export async function scanDirectory(input: {
       }
     }
     const normalized = normalizeFindings(input.repoDir, raw);
+    if (input.signal?.aborted) {
+      throw new ByokRunCanceled();
+    }
     const explainInputs: ExplainInput[] = normalized.findings.map((finding) => ({
       id: finding.id,
       title: finding.title,
@@ -83,9 +90,27 @@ export async function scanDirectory(input: {
       fixHint: finding.fixHint,
       snippet: finding.snippet,
     }));
-    const explanations = input.explain
-      ? await input.explain(explainInputs)
-      : await explainFindings(explainInputs);
+    const byok = input.byok !== undefined;
+    const apiKey = input.byok?.read();
+    let explanations: Map<string, { source: "grok" | "fallback"; impact: string; fix: string }>;
+    if (input.explain) {
+      explanations = await input.explain(explainInputs);
+      input.onGrok?.({ mode: "fallback" });
+    } else {
+      const explained = await explainFindings(explainInputs, process.env, fetch, {
+        byok,
+        apiKey,
+        maxFindings: byok ? BYOK_CAPS.maxFindings : undefined,
+        timeoutMs: byok ? BYOK_CAPS.llmTimeoutMs : undefined,
+        maxCalls: byok ? BYOK_CAPS.maxLlmCalls : undefined,
+        signal: input.signal,
+      });
+      explanations = explained.byId;
+      input.onGrok?.(explained.use);
+    }
+    if (input.signal?.aborted) {
+      throw new ByokRunCanceled();
+    }
     const findings: Finding[] = normalized.findings.map((finding) => {
       const explanation = explanations.get(finding.id) ?? {
         source: "fallback" as const,

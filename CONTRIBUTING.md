@@ -25,7 +25,7 @@ export PATH="${HOME}/.local/bin:${PATH}"
 AGENTGUARD_REQUIRE_ENGINES=1 pnpm test
 ```
 
-The script checks SHA-256 digests for cfgaudit 1.24.0, zizmor 1.33.1, actionlint 1.7.12, Opengrep 2.1.0, and Trivy 0.77.0. `shellcheck` comes from the OS package manager. Set `XAI_API_KEY` when you want Grok explanations. Without it, each finding uses the deterministic explanation.
+The script checks SHA-256 digests for cfgaudit 1.24.0, zizmor 1.33.1, actionlint 1.7.12, Opengrep 2.1.0, and Trivy 0.77.0. `shellcheck` comes from the OS package manager. Set `XAI_API_KEY` when you want Grok explanations. Without it, each finding uses the deterministic explanation. A visitor can pass a key for one scan in the `X-AgentGuard-XAI-Key` header. That key is not stored. See [SECURITY.md](SECURITY.md).
 
 ## Add a scanner
 

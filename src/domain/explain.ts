@@ -1,4 +1,5 @@
 import { redactText } from "../boundary/redact.ts";
+import { scrubText, type GrokUse } from "./byok.ts";
 import type { Explanation, OwaspTags, Severity } from "./model.ts";
 
 export type ExplainInput = {
@@ -121,15 +122,68 @@ function modelBody(inputs: ExplainInput[], model: string): string {
   });
 }
 
+export type ExplainOptions = {
+  byok?: boolean;
+  apiKey?: string;
+  maxFindings?: number;
+  timeoutMs?: number;
+  maxCalls?: number;
+  signal?: AbortSignal;
+};
+
+export type ExplainOutcome = {
+  byId: Map<string, Explanation>;
+  use: GrokUse;
+};
+
+type GrokFailure = "rejected" | "rate-limited" | "unavailable" | "capped";
+
+const SERVER_MAX_FINDINGS = 30;
+const SERVER_LLM_TIMEOUT_MS = 25_000;
+
+function failureForStatus(status: number): GrokFailure {
+  if (status === 401 || status === 403) {
+    return "rejected";
+  }
+  if (status === 429) {
+    return "rate-limited";
+  }
+  return "unavailable";
+}
+
+function contentFromBody(body: unknown): string | undefined {
+  if (typeof body !== "object" || body === null) {
+    return undefined;
+  }
+  const choices = (body as Record<string, unknown>).choices;
+  const first = Array.isArray(choices) ? choices[0] : undefined;
+  if (typeof first !== "object" || first === null) {
+    return undefined;
+  }
+  const message = (first as Record<string, unknown>).message;
+  if (typeof message !== "object" || message === null) {
+    return undefined;
+  }
+  const content = (message as Record<string, unknown>).content;
+  return typeof content === "string" ? content : undefined;
+}
+
 async function grokExplain(
   inputs: ExplainInput[],
   apiKey: string,
   model: string,
   fetchImpl: typeof fetch,
-): Promise<Map<string, Explanation>> {
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+): Promise<{ map: Map<string, Explanation>; failure?: GrokFailure }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const abortFromParent = () => controller.abort();
+  signal?.addEventListener("abort", abortFromParent, { once: true });
   try {
+    if (signal?.aborted) {
+      return { map: new Map(), failure: "capped" };
+    }
     const response = await fetchImpl("https://api.x.ai/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -140,44 +194,75 @@ async function grokExplain(
       signal: controller.signal,
     });
     if (!response.ok) {
-      return new Map();
+      await response.body?.cancel().catch(() => undefined);
+      return { map: new Map(), failure: failureForStatus(response.status) };
     }
-    const body = (await response.json()) as unknown;
-    if (typeof body !== "object" || body === null) {
-      return new Map();
+    const raw = await response.text();
+    const safe = scrubText(raw, apiKey);
+    let body: unknown;
+    try {
+      body = JSON.parse(safe) as unknown;
+    } catch {
+      return { map: new Map(), failure: "unavailable" };
     }
-    const choices = (body as Record<string, unknown>).choices;
-    const first = Array.isArray(choices) ? choices[0] : undefined;
-    if (typeof first !== "object" || first === null) {
-      return new Map();
-    }
-    const message = (first as Record<string, unknown>).message;
-    if (typeof message !== "object" || message === null) {
-      return new Map();
-    }
-    const content = (message as Record<string, unknown>).content;
-    return typeof content === "string" ? explanationsFromModel(content, inputs) : new Map();
+    const content = contentFromBody(body);
+    return { map: typeof content === "string" ? explanationsFromModel(scrubText(content, apiKey), inputs) : new Map() };
   } catch {
-    return new Map();
+    return { map: new Map(), failure: signal?.aborted ? "capped" : "unavailable" };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", abortFromParent);
   }
+}
+
+function seal(explanation: Explanation, secret: string | undefined): Explanation {
+  return {
+    source: explanation.source,
+    impact: scrubText(explanation.impact, secret),
+    fix: scrubText(explanation.fix, secret),
+  };
 }
 
 export async function explainFindings(
   inputs: ExplainInput[],
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl: typeof fetch = fetch,
-): Promise<Map<string, Explanation>> {
+  options: ExplainOptions = {},
+): Promise<ExplainOutcome> {
   const result = new Map<string, Explanation>();
-  const apiKey = env.XAI_API_KEY;
+  const byok = options.byok === true;
   const disabled = env.AGENTGUARD_DISABLE_GROK === "1";
+  const serverKey = disabled ? undefined : env.XAI_API_KEY?.trim();
+  const visitorKey = options.apiKey?.trim();
+  const apiKey = byok ? visitorKey : serverKey;
+  const secret = apiKey && apiKey.length > 0 ? apiKey : undefined;
   const model = env.XAI_MODEL && env.XAI_MODEL.trim().length > 0 ? env.XAI_MODEL.trim() : "grok-4-fast";
+  const maxFindings = options.maxFindings ?? SERVER_MAX_FINDINGS;
+  const timeoutMs = options.timeoutMs ?? SERVER_LLM_TIMEOUT_MS;
+  const maxCalls = options.maxCalls ?? 1;
   const ranked = [...inputs].sort((left, right) => left.id < right.id ? -1 : 1);
-  const grokInputs = !disabled && apiKey && apiKey.trim().length > 0 ? ranked.slice(0, 30) : [];
-  const grok = grokInputs.length > 0 ? await grokExplain(grokInputs, apiKey ?? "", model, fetchImpl) : new Map<string, Explanation>();
-  for (const input of inputs) {
-    result.set(input.id, grok.get(input.id) ?? fallbackExplanation(input));
+  const grokInputs = secret ? ranked.slice(0, maxFindings) : [];
+  let failure: GrokFailure | undefined;
+  if (byok && !secret) {
+    failure = "capped";
+  } else if (grokInputs.length > 0 && maxCalls < 1) {
+    failure = "capped";
+  } else if (grokInputs.length > 0 && secret) {
+    const grok = await grokExplain(grokInputs, secret, model, fetchImpl, timeoutMs, options.signal);
+    failure = grok.failure ?? (grok.map.size === 0 ? "unavailable" : undefined);
+    for (const [id, explanation] of grok.map) {
+      result.set(id, seal(explanation, secret));
+    }
   }
-  return result;
+  for (const input of inputs) {
+    const existing = result.get(input.id);
+    result.set(input.id, existing ?? seal(fallbackExplanation(input), secret));
+  }
+  if (byok) {
+    return { byId: result, use: { mode: "byok", outcome: failure ?? "ok" } };
+  }
+  if (!secret) {
+    return { byId: result, use: { mode: "fallback" } };
+  }
+  return { byId: result, use: { mode: "server" } };
 }

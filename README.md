@@ -34,6 +34,18 @@ export PATH="${HOME}/.local/bin:${PATH}"
 
 Set `XAI_API_KEY` to fill explanations from the xAI Grok API. The model defaults to `grok-4-fast` and can be changed with `XAI_MODEL`. With no key, the report uses a deterministic explanation that still names the file, the line, the OWASP categories, and a concrete fix.
 
+## Bring your own xAI key
+
+On the scan form, open **Bring your own xAI key** and paste a key from the xAI console. Leave the field blank when you want the server key, or the built-in explanation if the server has no key.
+
+The browser sends the key only in the `X-AgentGuard-XAI-Key` request header for that one `POST /api/scans`. The field is a password input with `autocomplete="off"` and `spellcheck="false"`. The page clears it when the request is sent, and **Clear key** clears it sooner. The page does not write the key to `localStorage`, `sessionStorage`, or cookies.
+
+The server keeps the key in memory for that run. A `finally` block drops the reference when the run finishes, fails, or hits a cap. The key is not written to SQLite, disk, the response, the HTML, or logs. A rejected, rate-limited, or unfinished xAI call still saves the report and uses the built-in explanation. The page says so. The key is not in that sentence.
+
+A run stops at 120 seconds. The Grok call stops at 20 seconds. The server sends at most 8 findings in 1 Grok request. One address can start 4 of these scans in 1 hour.
+
+That one Grok request writes the impact and the fix on each finding it sees. **Copy fix prompt** uses that fix. The next scan does not receive the key. `AGENTGUARD_DISABLE_GROK=1` skips the server key only. A visitor key is still used for that run.
+
 Each finding has **Copy fix prompt**. That copies a prompt you can paste into Cursor, Claude Code, Codex, or Grok Build. It names the file and line, why the finding matters, the OWASP categories, and the steps to fix it, including a regression test. **Copy all fixes as agent prompt** does the same for the findings you are currently looking at, highest severity first.
 
 Set `SENTRY_DSN` to send server errors to Sentry. Leave it unset and the process does not contact Sentry.
