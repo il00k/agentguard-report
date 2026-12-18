@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { byokCopy, byokRejectedNote } from "../../src/domain/byok.ts";
 import { plainTitle } from "../../src/domain/fix-prompt.ts";
 
 type Finding = {
@@ -59,6 +60,49 @@ async function openSample(page: Page): Promise<void> {
   await page.getByRole("link", { name: "Open the sample report" }).click();
   await expect(page).toHaveURL(/\/report\/\.sample--planted-agent$/);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
+const VISITOR_KEY = "xai-test-fixture-key-0001";
+
+async function exerciseByok(page: Page): Promise<void> {
+  const copy = byokCopy();
+  await page.goto("/");
+  const details = page.locator("#byok");
+  await expect(details).toBeVisible();
+  await expect(page.getByLabel("xAI API key")).toBeHidden();
+  await details.locator("summary").click();
+  const field = page.getByLabel("xAI API key");
+  await expect(field).toBeVisible();
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(field).toHaveAttribute("autocomplete", "off");
+  await expect(field).toHaveAttribute("spellcheck", "false");
+  await expect(field).toHaveJSProperty("name", "");
+  await expect(page.locator("#byok-how")).toHaveText(copy.how);
+  await expect(page.locator("#byok-scope")).toHaveText(copy.scope);
+  await expect(page.locator("#byok-wipe")).toHaveText(copy.wipe);
+  await field.fill(VISITOR_KEY);
+  await page.getByRole("button", { name: "Clear key" }).click();
+  await expect(field).toHaveValue("");
+  await field.fill(VISITOR_KEY);
+  const requestPromise = page.waitForRequest((request) => request.url().includes("/api/scans"));
+  const responsePromise = page.waitForResponse((item) => item.url().includes("/api/scans"));
+  await page.getByLabel("GitHub repository URL").fill("https://example.com/owner/repo");
+  await page.getByRole("button", { name: "Scan repository" }).click();
+  const request = await requestPromise;
+  expect(request.method()).toBe("POST");
+  expect(request.url()).not.toContain(VISITOR_KEY);
+  expect(request.url()).not.toContain("apiKey");
+  expect(request.postData() ?? "").not.toContain(VISITOR_KEY);
+  expect(request.headers()["x-agentguard-xai-key"]).toBe(VISITOR_KEY);
+  const response = await responsePromise;
+  expect(await response.text()).not.toContain(VISITOR_KEY);
+  await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
+  await expect(field).toHaveValue("");
+  const stored: unknown = await page.evaluate(
+    "JSON.stringify(localStorage) + '\\n' + JSON.stringify(sessionStorage) + '\\n' + document.cookie",
+  );
+  expect(String(stored)).not.toContain(VISITOR_KEY);
+  await noOverflow(page);
 }
 
 async function noOverflow(page: Page): Promise<void> {
@@ -160,6 +204,20 @@ test.describe("desktop", () => {
     expect(body.runs?.length).toBeGreaterThan(0);
   });
 
+  test("bring your own key stays masked, unstored, and out of the URL", async ({ page }) => {
+    await exerciseByok(page);
+    await page.goto("/");
+    await page.evaluate(`sessionStorage.setItem("agentguard-grok-note", ${JSON.stringify(byokRejectedNote())})`);
+    await page.getByRole("link", { name: "Open the sample report" }).click();
+    await expect(page.getByText(byokRejectedNote())).toBeVisible();
+    await expect.poll(() => page.evaluate("sessionStorage.getItem('agentguard-grok-note')")).toBeNull();
+    await page.goto("/");
+    await page.evaluate(`sessionStorage.setItem("agentguard-grok-note", ${JSON.stringify(VISITOR_KEY)})`);
+    await page.getByRole("link", { name: "Open the sample report" }).click();
+    await expect(page.getByText(VISITOR_KEY)).toHaveCount(0);
+    await expect.poll(() => page.evaluate("sessionStorage.getItem('agentguard-grok-note')")).toBeNull();
+  });
+
   test("the page stays inside the viewport and the action row is one line", async ({ page }) => {
     await page.goto("/");
     await noOverflow(page);
@@ -203,5 +261,9 @@ test.describe("mobile", () => {
     await noOverflow(page);
     await expect(page.getByRole("button", { name: "Copy all fixes as agent prompt" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Share link" })).toBeVisible();
+  });
+
+  test("bring your own key fits the mobile scan form", async ({ page }) => {
+    await exerciseByok(page);
   });
 });

@@ -1,3 +1,4 @@
+import { BYOK_HEADER, byokCopy, isByokNote } from "../src/domain/byok.ts";
 import {
   findingFixPrompt,
   incompleteScanners,
@@ -70,6 +71,48 @@ async function copyText(button: HTMLButtonElement, value: string, idle: string):
   }, 1600);
 }
 
+const BYOK_NOTE_KEY = "agentguard-grok-note";
+
+function rememberByokNote(note: string | undefined, secret: string | undefined): void {
+  if (note === undefined || !isByokNote(note)) {
+    return;
+  }
+  if (secret !== undefined && secret.length > 0 && note.includes(secret)) {
+    return;
+  }
+  sessionStorage.setItem(BYOK_NOTE_KEY, note);
+}
+
+function takeByokNote(): string | undefined {
+  const note = sessionStorage.getItem(BYOK_NOTE_KEY);
+  sessionStorage.removeItem(BYOK_NOTE_KEY);
+  return note !== null && isByokNote(note) ? note : undefined;
+}
+
+function wireByok(): void {
+  const copy = byokCopy();
+  const how = document.querySelector("#byok-how");
+  const scope = document.querySelector("#byok-scope");
+  const wipe = document.querySelector("#byok-wipe");
+  if (how instanceof HTMLElement) {
+    how.textContent = copy.how;
+  }
+  if (scope instanceof HTMLElement) {
+    scope.textContent = copy.scope;
+  }
+  if (wipe instanceof HTMLElement) {
+    wipe.textContent = copy.wipe;
+  }
+  const clear = document.querySelector("#byok-clear");
+  const field = document.querySelector("#xai-key");
+  if (clear instanceof HTMLButtonElement && field instanceof HTMLInputElement) {
+    clear.addEventListener("click", () => {
+      field.value = "";
+      field.focus();
+    });
+  }
+}
+
 function wireForm(): void {
   const form = document.querySelector("#scan-form");
   const input = document.querySelector("#repo-url");
@@ -91,28 +134,54 @@ function wireForm(): void {
     status.textContent = "Scanning. This page stays here until the report is ready.";
     button.disabled = true;
     input.disabled = true;
-    void fetch("/api/scans", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: input.value }),
-    })
-      .then(async (response) => {
+    void (async () => {
+      let secret: string | undefined;
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      const field = document.querySelector("#xai-key");
+      try {
+        if (field instanceof HTMLInputElement) {
+          secret = field.value.trim();
+          field.value = "";
+          if (secret.length > 0) {
+            headers[BYOK_HEADER] = secret;
+          }
+        }
+        const response = await fetch("/api/scans", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ url: input.value }),
+        });
         const body: unknown = await response.json();
+        const note = isRecord(body) && typeof body.grokNote === "string" ? body.grokNote : undefined;
         if (!response.ok) {
-          const message = isRecord(body) && typeof body.error === "string" ? body.error : "The scan did not finish.";
+          let message = isRecord(body) && typeof body.error === "string" ? body.error : "The scan did not finish.";
+          if (secret !== undefined && secret.length > 0 && message.includes(secret)) {
+            message = "The scan did not finish.";
+          }
           throw new Error(message);
         }
         if (!isRecord(body) || typeof body.id !== "string") {
           throw new Error("The scan did not return a report.");
         }
+        rememberByokNote(note, secret);
         window.location.assign(`/report/${body.id}`);
-      })
-      .catch((reason: unknown) => {
-        error.textContent = reason instanceof Error ? reason.message : "The scan did not finish.";
+      } catch (reason: unknown) {
+        let message = reason instanceof Error ? reason.message : "The scan did not finish.";
+        if (secret !== undefined && secret.length > 0 && message.includes(secret)) {
+          message = "The scan did not finish.";
+        }
+        error.textContent = message;
         status.textContent = "";
         button.disabled = false;
         input.disabled = false;
-      });
+      } finally {
+        delete headers[BYOK_HEADER];
+        secret = undefined;
+        if (field instanceof HTMLInputElement) {
+          field.value = "";
+        }
+      }
+    })();
   });
 }
 
@@ -138,7 +207,7 @@ function actionLine(report: Report): string {
   return `${parts.join(" and ")} need action first.`;
 }
 
-function renderReport(report: Report): void {
+function renderReport(report: Report, byokNote?: string): void {
   const root = document.querySelector("#report-root");
   document.querySelector("#report-loading")?.remove();
   if (!(root instanceof HTMLElement)) {
@@ -146,6 +215,9 @@ function renderReport(report: Report): void {
   }
   document.title = `${repoLabel(report.source)} · AgentGuard Report`;
   root.replaceChildren();
+  if (byokNote) {
+    root.append(el("p", "status", byokNote));
+  }
   const label = repoLabel(report.source);
 
   const action = el("section", "action");
@@ -375,6 +447,7 @@ function isReport(value: unknown): value is Report {
 
 async function loadReport(): Promise<void> {
   const error = document.querySelector("#report-error");
+  const byokNote = takeByokNote();
   const parts = window.location.pathname.split("/").filter((part) => part.length > 0);
   const id = decodeURIComponent(parts[1] ?? "");
   try {
@@ -387,7 +460,7 @@ async function loadReport(): Promise<void> {
       document.querySelector("#report-loading")?.remove();
       return;
     }
-    renderReport(body);
+    renderReport(body, byokNote);
   } catch {
     if (error instanceof HTMLElement) {
       error.textContent = "The report could not be loaded.";
@@ -396,6 +469,7 @@ async function loadReport(): Promise<void> {
 }
 
 if (window.location.pathname === "/") {
+  wireByok();
   wireForm();
 } else if (window.location.pathname.startsWith("/report/")) {
   void loadReport();
