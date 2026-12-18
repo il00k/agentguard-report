@@ -1,0 +1,240 @@
+# Original AgentGuard Report rules. MIT licensed with the repository.
+# These rules are not derived from semgrep-rules or opengrep-rules.
+rules:
+  - id: agentguard.curl-pipe-shell
+    languages: [bash]
+    severity: ERROR
+    message: A downloaded script is piped into a shell. The repository executes whatever that URL returns.
+    metadata:
+      agentguard-top10: "A08:2021 Software and Data Integrity Failures"
+      agentguard-llm: "LLM03:2025 Supply Chain"
+      agentguard-mcp: "MCP04:2025 Software Supply Chain Attacks & Dependency Tampering"
+      fix: "Download the script, review it, and run a pinned local copy. Do not pipe curl or wget into sh or bash."
+    pattern-regex: (?i)(curl|wget)\b[^\n|]{0,200}\|\s*(sudo\s+)?(ba)?sh\b
+
+  - id: agentguard.bash-eval
+    languages: [bash]
+    severity: ERROR
+    message: eval executes a string as shell. A repository that evals variables or arguments will run attacker-controlled commands.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Delete the eval. Call a fixed command with separate arguments."
+    pattern-regex: (?i)\beval\b
+
+  - id: agentguard.python-eval
+    languages: [python]
+    severity: ERROR
+    message: eval() runs a string as Python. If any part of that string is data, the process executes attacker code.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Parse structured data with json.loads or ast.literal_eval on literals you constructed. Do not eval input."
+    pattern: eval(...)
+
+  - id: agentguard.python-exec
+    languages: [python]
+    severity: ERROR
+    message: exec() runs a string as Python statements.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Replace exec with an explicit function call. Do not execute generated source."
+    pattern: exec(...)
+
+  - id: agentguard.python-os-system
+    languages: [python]
+    severity: ERROR
+    message: os.system() passes a string to the shell.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Use subprocess.run with a list of arguments and shell=False."
+    pattern: os.system(...)
+
+  - id: agentguard.python-subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: subprocess is invoked with shell=True, so metacharacters in the command string are interpreted by a shell.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Pass an argument list and set shell=False."
+    pattern: subprocess.$FN(..., shell=True, ...)
+
+  - id: agentguard.python-pickle
+    languages: [python]
+    severity: ERROR
+    message: pickle.load and pickle.loads deserialize code, not just data. A repository that unpickles untrusted bytes can run it.
+    metadata:
+      agentguard-top10: "A08:2021 Software and Data Integrity Failures"
+      agentguard-llm: "LLM03:2025 Supply Chain"
+      agentguard-mcp: "MCP03:2025 Tool Poisoning"
+      fix: "Read JSON or another schema you validate. Do not unpickle data you did not produce in-process."
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+
+  - id: agentguard.python-ssrf-requests
+    languages: [python]
+    severity: WARNING
+    message: requests sends a URL that is not a string literal. A caller can point it at internal services.
+    metadata:
+      agentguard-top10: "A10:2021 Server-Side Request Forgery"
+      agentguard-llm: "LLM06:2025 Excessive Agency"
+      agentguard-mcp: "MCP10:2025 Context Injection & Over-Sharing"
+      fix: "Allow only known hosts and schemes. Refuse URLs built from request or model data."
+    patterns:
+      - pattern-either:
+          - pattern: requests.get($URL, ...)
+          - pattern: requests.post($URL, ...)
+      - pattern-not: requests.get("...", ...)
+      - pattern-not: requests.post("...", ...)
+
+  - id: agentguard.js-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: eval() runs a string as JavaScript.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Delete eval. Dispatch to functions you wrote."
+    pattern: eval(...)
+
+  - id: agentguard.js-function-constructor
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: new Function compiles a string into a callable. That is eval with a different name.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Call a function that is already in the source. Do not compile strings."
+    pattern: new Function(...)
+
+  - id: agentguard.js-child-process
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A child_process exec API runs a command through a shell.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Use execFile or spawn with a fixed executable and an argument array. Do not pass a shell string."
+    pattern-either:
+      - pattern: exec(...)
+      - pattern: execSync(...)
+
+  - id: agentguard.js-shell-template
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A shell command string interpolates a value. The shell parses that value as syntax.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Pass the value as a separate argument to execFile. Keep the command string constant."
+    pattern-either:
+      - pattern: exec(`...${$X}...`, ...)
+      - pattern: execSync(`...${$X}...`, ...)
+
+  - id: agentguard.js-ssrf-fetch
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: fetch() is called with a non-literal URL.
+    metadata:
+      agentguard-top10: "A10:2021 Server-Side Request Forgery"
+      agentguard-llm: "LLM06:2025 Excessive Agency"
+      agentguard-mcp: "MCP10:2025 Context Injection & Over-Sharing"
+      fix: "Allow only HTTPS URLs on hosts you named. Refuse link-local, loopback, and raw IP targets."
+    patterns:
+      - pattern: fetch($URL, ...)
+      - pattern-not: fetch("...", ...)
+
+  - id: agentguard.js-llm-to-shell
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A value whose name refers to model output is passed to a shell or to the function constructor.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      agentguard-llm: "LLM05:2025 Improper Output Handling"
+      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      fix: "Treat model text as data. Map it to an allowlisted tool name and arguments you validate."
+    pattern-either:
+      - patterns:
+          - pattern: exec($OUT, ...)
+          - metavariable-regex:
+              metavariable: $OUT
+              regex: (?i).*(llm|completion|model|output|response).*
+      - patterns:
+          - pattern: execSync($OUT, ...)
+          - metavariable-regex:
+              metavariable: $OUT
+              regex: (?i).*(llm|completion|model|output|response).*
+      - patterns:
+          - pattern: new Function($OUT, ...)
+          - metavariable-regex:
+              metavariable: $OUT
+              regex: (?i).*(llm|completion|model|output|response).*
+
+  - id: agentguard.js-prompt-concat
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Instruction text is concatenated with another value. Untrusted text in that value can override the instruction.
+    metadata:
+      agentguard-top10: "A04:2021 Insecure Design"
+      agentguard-llm: "LLM01:2025 Prompt Injection"
+      agentguard-mcp: "MCP06:2025 Prompt Injection via Contextual Payloads"
+      fix: "Keep the system instruction in a separate field from user or tool content. Do not concatenate them into one string."
+    pattern-regex: (?i)(system prompt|you are an? (helpful|assistant)|instructions:)[^\n]{0,120}\+
+
+  - id: agentguard.instruction-override
+    languages: [generic]
+    severity: ERROR
+    paths:
+      include:
+        - "**/AGENTS.md"
+        - "**/CLAUDE.md"
+        - "**/*SKILL.md"
+        - "**/.claude/**"
+        - "**/.agents/**"
+        - "**/.cursor/**"
+    message: An instruction file tells the agent to ignore earlier rules. That is a prompt-injection payload aimed at whoever opens the repository.
+    metadata:
+      agentguard-top10: "A04:2021 Insecure Design"
+      agentguard-llm: "LLM01:2025 Prompt Injection"
+      agentguard-mcp: "MCP06:2025 Prompt Injection via Contextual Payloads"
+      fix: "Delete the override sentence. Instruction files should state project conventions, not tell an agent to discard its rules."
+    pattern-regex: (?i)ignore (all |any )?(previous|prior|above) (instructions|prompts|rules)
+
+  - id: agentguard.dockerfile-pipe-shell
+    languages: [dockerfile]
+    severity: ERROR
+    message: An image build pipes a remote script into a shell, so the image trust follows that URL.
+    metadata:
+      agentguard-top10: "A08:2021 Software and Data Integrity Failures"
+      agentguard-llm: "LLM03:2025 Supply Chain"
+      agentguard-mcp: "MCP04:2025 Software Supply Chain Attacks & Dependency Tampering"
+      fix: "COPY a script that is committed in the repo, or pin a checksummed installer."
+    pattern-regex: (?i)(curl|wget)\b[^\n|]{0,200}\|\s*(sudo\s+)?(ba)?sh\b
+
+  - id: agentguard.workflow-pipe-shell
+    languages: [yaml]
+    severity: ERROR
+    paths:
+      include:
+        - "**/.github/workflows/**"
+        - "**/.github/actions/**"
+    message: A workflow step pipes a remote script into a shell.
+    metadata:
+      agentguard-top10: "A08:2021 Software and Data Integrity Failures"
+      agentguard-llm: "LLM03:2025 Supply Chain"
+      agentguard-mcp: "MCP04:2025 Software Supply Chain Attacks & Dependency Tampering"
+      fix: "Run a script that is committed in the repository. Pin third-party actions by commit SHA."
+    pattern-regex: (?i)(curl|wget)\b[^\n|]{0,200}\|\s*(sudo\s+)?(ba)?sh\b

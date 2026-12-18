@@ -1,0 +1,2 @@
+# Planted insecure fixtures. Semgrep CI still scans the application.
+fixtures/

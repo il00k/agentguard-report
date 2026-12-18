@@ -1,0 +1,11 @@
+node_modules/
+dist/
+web/dist/
+data/
+playwright-report/
+test-results/
+blob-report/
+/.env
+.engines/
+*.log
+.DS_Store

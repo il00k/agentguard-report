@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AgentGuard Report</title>
+    <link rel="icon" href="/assets/favicon.svg" />
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body class="landing">
+    <a class="skip" href="#audit">Skip to the scan form</a>
+    <header class="top">
+      <div class="frame bar">
+        <a class="mark" href="/">AgentGuard Report</a>
+        <nav class="nav" aria-label="Site">
+          <a href="/report/.sample--planted-agent">Sample report</a>
+          <a href="https://github.com/il00k/agentguard-report">GitHub</a>
+        </nav>
+      </div>
+    </header>
+    <main class="frame">
+      <section class="hero" id="audit">
+        <h1>Audit a repository before you open it.</h1>
+        <p class="subline">Paste a public GitHub URL. You get one report of what an agent would run, and a prompt you can hand to your own agent to fix it.</p>
+        <form id="scan-form">
+          <label for="repo-url">GitHub repository URL</label>
+          <div class="url-row">
+            <input id="repo-url" name="url" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://github.com/owner/repo" required />
+            <button id="scan-button" type="submit">Scan repository</button>
+          </div>
+          <p id="scan-status" class="status" role="status"></p>
+          <p id="scan-error" class="error" role="alert"></p>
+        </form>
+        <p class="secondary"><a class="sample-cta" id="sample-link" href="/report/.sample--planted-agent">Open the sample report</a></p>
+      </section>
+      <section class="checks">
+        <h2>What a scan checks</h2>
+        <ul class="check-grid">
+          <li>
+            <h3>Agent configs and skills</h3>
+            <p>Hooks, settings, and instruction files an agent would run.</p>
+          </li>
+          <li>
+            <h3>GitHub Actions workflows</h3>
+            <p>Workflow files and the actions they call.</p>
+          </li>
+          <li>
+            <h3>Code and model-output sinks</h3>
+            <p>Places input or model output can reach a shell or a request.</p>
+          </li>
+          <li>
+            <h3>Dependencies, infrastructure, and secrets</h3>
+            <p>Lockfiles, IaC, and secret patterns.</p>
+          </li>
+          <li>
+            <h3>Shell scripts</h3>
+            <p>Scripts Shellcheck can read, up to the scan cap.</p>
+          </li>
+        </ul>
+        <p class="aside">cfgaudit remains an offline CLI. This app runs that binary with the other scanners, stores a permalink, and writes a fix prompt for each finding.</p>
+      </section>
+    </main>
+    <script type="module" src="/assets/client.js"></script>
+  </body>
+</html>

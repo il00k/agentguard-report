@@ -1,0 +1,207 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { plainTitle } from "../../src/domain/fix-prompt.ts";
+
+type Finding = {
+  title: string;
+  message: string;
+  path: string;
+  startLine: number;
+  severity: string;
+  engines: string[];
+  owasp: { top10: string[]; llm: string[]; mcp: string[] };
+};
+
+type StoredReport = { findings: Finding[] };
+
+const severities = ["all", "critical", "high", "medium", "low"] as const;
+
+function tabLabel(severity: (typeof severities)[number]): string {
+  if (severity === "all") {
+    return "All";
+  }
+  return `${severity[0]?.toUpperCase() ?? ""}${severity.slice(1)}`;
+}
+
+function matching(
+  findings: Finding[],
+  filter: { severity: string; engine: string; owasp: string; query: string },
+): Finding[] {
+  return findings.filter((finding) => {
+    if (filter.severity !== "all" && finding.severity !== filter.severity) {
+      return false;
+    }
+    if (filter.engine !== "all" && !finding.engines.includes(filter.engine)) {
+      return false;
+    }
+    if (filter.owasp !== "all") {
+      const tags = [...finding.owasp.top10, ...finding.owasp.llm, ...finding.owasp.mcp];
+      if (!tags.includes(filter.owasp)) {
+        return false;
+      }
+    }
+    const query = filter.query.trim().toLowerCase();
+    const haystack = `${plainTitle(finding)} ${finding.path} ${finding.message}`.toLowerCase();
+    if (query.length > 0 && !haystack.includes(query)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+async function storedReport(request: APIRequestContext): Promise<StoredReport> {
+  const response = await request.get("/api/reports/.sample--planted-agent");
+  expect(response.ok()).toBeTruthy();
+  return (await response.json()) as StoredReport;
+}
+
+async function openSample(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Open the sample report" }).click();
+  await expect(page).toHaveURL(/\/report\/\.sample--planted-agent$/);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
+async function noOverflow(page: Page): Promise<void> {
+  const fits: unknown = await page.evaluate(
+    "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1",
+  );
+  expect(fits).toBe(true);
+}
+
+test.describe("desktop", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("landing explains the scan and rejects a non-GitHub URL", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Audit a repository before you open it." })).toBeVisible();
+    await expect(page.getByText("Paste a public GitHub URL.")).toBeVisible();
+    await expect(page.getByLabel("GitHub repository URL")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Scan repository" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "What a scan checks" })).toBeVisible();
+    await page.getByLabel("GitHub repository URL").fill("https://example.com/owner/repo");
+    await page.getByRole("button", { name: "Scan repository" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
+    await expect(page).toHaveURL("/");
+  });
+
+  test("the sample link opens the planted report", async ({ page }) => {
+    await openSample(page);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("planted-agent");
+  });
+
+  test("filters change the visible finding count", async ({ page, request }) => {
+    const report = await storedReport(request);
+    expect(report.findings.length).toBeGreaterThan(0);
+    await openSample(page);
+
+    for (const severity of severities) {
+      const expected = matching(report.findings, { severity, engine: "all", owasp: "all", query: "" }).length;
+      await page.getByRole("button", { name: `${tabLabel(severity)} ${String(expected)}`, exact: true }).click();
+      await expect(page.locator("article.finding")).toHaveCount(expected);
+    }
+
+    await page.getByRole("button", { name: /^All / }).click();
+    const engine = report.findings.find((finding) => finding.engines[0] !== undefined)?.engines[0];
+    expect(engine).toBeTruthy();
+    await page.getByLabel("Engine").selectOption(engine ?? "");
+    const byEngine = matching(report.findings, { severity: "all", engine: engine ?? "", owasp: "all", query: "" }).length;
+    await expect(page.getByRole("button", { name: `All ${String(byEngine)}`, exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("article.finding")).toHaveCount(byEngine);
+
+    await page.getByLabel("Engine").selectOption("all");
+    const tag = report.findings.flatMap((finding) => [...finding.owasp.top10, ...finding.owasp.llm, ...finding.owasp.mcp])[0];
+    expect(tag).toBeTruthy();
+    await page.getByLabel("OWASP").selectOption(tag ?? "");
+    const byTag = matching(report.findings, { severity: "all", engine: "all", owasp: tag ?? "", query: "" }).length;
+    await expect(page.locator("article.finding")).toHaveCount(byTag);
+
+    await page.getByLabel("OWASP").selectOption("all");
+    const query = report.findings[0]?.path ?? "";
+    expect(query.length).toBeGreaterThan(0);
+    await page.getByLabel("Search findings").fill(query);
+    const byQuery = matching(report.findings, { severity: "all", engine: "all", owasp: "all", query }).length;
+    await expect(page.getByRole("button", { name: `All ${String(byQuery)}`, exact: true })).toBeVisible();
+    await expect(page.locator("article.finding")).toHaveCount(byQuery);
+  });
+
+  test("a finding shows its fix prompt, copy state, and source", async ({ page }) => {
+    await openSample(page);
+    const card = page.locator("article.finding").first();
+    const path = await card.locator(".path").innerText();
+    await card.getByRole("button", { name: "Preview prompt" }).click();
+    const prompt = card.locator("pre.prompt");
+    await expect(prompt).toBeVisible();
+    await expect(prompt).toContainText(`File: ${path.split(":")[0] ?? ""}`);
+    await expect(prompt).toContainText("OWASP:");
+    await expect(prompt).toContainText("regression test");
+    await card.getByRole("button", { name: "Copy fix prompt" }).click();
+    await expect(card.getByRole("button", { name: "Copied" })).toBeVisible();
+    const source = card.locator("details").last();
+    await source.getByText("Source", { exact: true }).click();
+    await expect(source).toContainText("·");
+  });
+
+  test("the report copies every fix and exports JSON and SARIF", async ({ page }) => {
+    await openSample(page);
+    await page.getByRole("button", { name: "Copy all fixes as agent prompt" }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+    const jsonHref = await page.getByRole("link", { name: "JSON", exact: true }).getAttribute("href");
+    const sarifHref = await page.getByRole("link", { name: "SARIF", exact: true }).getAttribute("href");
+    expect(jsonHref).toBeTruthy();
+    expect(sarifHref).toBeTruthy();
+    const json = await page.request.get(jsonHref ?? "");
+    expect(json.ok()).toBeTruthy();
+    const report = (await json.json()) as StoredReport;
+    expect(report.findings.length).toBeGreaterThan(0);
+    const sarif = await page.request.get(sarifHref ?? "");
+    expect(sarif.ok()).toBeTruthy();
+    const body = (await sarif.json()) as { version?: string; runs?: unknown[] };
+    expect(body.version).toBe("2.1.0");
+    expect(body.runs?.length).toBeGreaterThan(0);
+  });
+
+  test("the page stays inside the viewport and the action row is one line", async ({ page }) => {
+    await page.goto("/");
+    await noOverflow(page);
+    await openSample(page);
+    await noOverflow(page);
+    const tops = await page.locator(".action-tools").locator("button, a").evaluateAll((nodes) => {
+      return nodes.map((node) => Math.round(node.getBoundingClientRect().top));
+    });
+    expect(tops.length).toBe(4);
+    expect(new Set(tops).size).toBe(1);
+    const filterTops = await page.locator(".controls > *").evaluateAll((nodes) => {
+      return nodes.map((node) => Math.round(node.getBoundingClientRect().top));
+    });
+    expect(filterTops.length).toBe(4);
+    expect(Math.max(...filterTops) - Math.min(...filterTops)).toBeLessThanOrEqual(4);
+  });
+});
+
+test.describe("tablet", () => {
+  test.use({ viewport: { width: 768, height: 1024 } });
+
+  test("filters stay reachable", async ({ page }) => {
+    await openSample(page);
+    await noOverflow(page);
+    const search = page.getByLabel("Search findings");
+    await expect(search).toBeVisible();
+    const box = await search.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box?.width ?? 0).toBeGreaterThan(80);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(768);
+  });
+});
+
+test.describe("mobile", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("landing and report stay inside the viewport", async ({ page }) => {
+    await page.goto("/");
+    await noOverflow(page);
+    await openSample(page);
+    await noOverflow(page);
+    await expect(page.getByRole("button", { name: "Copy all fixes as agent prompt" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Share link" })).toBeVisible();
+  });
+});

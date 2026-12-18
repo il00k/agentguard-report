@@ -1,2 +1,122 @@
-# agentguard-report
-Paste a public GitHub repo URL and get a shareable security report on its AI agent and CI setup (Semgrep, zizmor, actionlint, shellcheck, explained by Grok).
+# AgentGuard Report
+
+Before you clone, fork, or open an untrusted GitHub repo in Claude Code, Cursor, or Codex—paste its URL to statically audit the full repo-open, CI, and code attack surface (agent configs & skills, GitHub Actions workflows, shell scripts, dependencies/IaC/secrets, and code) in one shareable Grok-explained report.
+
+The report has a stable permalink, `/report/<owner>--<repo>`. Scanning the same repository again updates that report.
+
+## Screenshots
+
+Landing page and a sample report. The sample is the planted fixture in this repository, so the findings are intentional.
+
+![Landing page with a GitHub URL field and the five scan surfaces](docs/screenshots/landing.png)
+
+![Report page with severity, engine status, and an expanded finding](docs/screenshots/report.png)
+
+## Quickstart
+
+Requirements: Node.js 22.13 or newer, pnpm 10, and `git`.
+
+```bash
+pnpm install
+pnpm start
+```
+
+Open http://127.0.0.1:8080 and paste a public repository URL, or open the bundled sample from the landing page.
+
+Install the scanners when you want more than a skipped-engine report:
+
+```bash
+./scripts/install-engines.sh --prefix "${HOME}/.local"
+export PATH="${HOME}/.local/bin:${PATH}"
+```
+
+`shellcheck` is installed by your OS packages. The script installs cfgaudit 1.24.0, zizmor 1.33.1, actionlint 1.7.12, Opengrep 2.1.0, and Trivy 0.77.0 after checking their SHA-256 digests.
+
+Set `XAI_API_KEY` to fill explanations from the xAI Grok API. The model defaults to `grok-4-fast` and can be changed with `XAI_MODEL`. With no key, the report uses a deterministic explanation that still names the file, the line, the OWASP categories, and a concrete fix.
+
+Each finding has **Copy fix prompt**. That copies a prompt you can paste into Cursor, Claude Code, Codex, or Grok Build. It names the file and line, why the finding matters, the OWASP categories, and the steps to fix it, including a regression test. **Copy all fixes as agent prompt** does the same for the findings you are currently looking at, highest severity first.
+
+Set `SENTRY_DSN` to send server errors to Sentry. Leave it unset and the process does not contact Sentry.
+
+A container build is in the `Dockerfile`. It installs the same pinned binaries, keeps the Apache license files under `/usr/local/share/agentguard/licenses`, and listens on port 8080.
+
+```bash
+docker build -t agentguard-report .
+docker run --rm -p 8080:8080 -e XAI_API_KEY agentguard-report
+```
+
+## Architecture
+
+```text
+public GitHub URL
+        │
+        ▼
+URL boundary ── clone into a temp directory (read-only, size-capped)
+        │
+        ▼
+ScannerPlugin × 6, each an isolated subprocess
+        │
+        ▼
+SARIF or JSON ── normalizer (dedupe) ── OWASP tags ── Grok or fallback
+        │
+        ▼
+SQLite report ── /report/<id>
+```
+
+`ScannerPlugin` is the only way an engine enters the process. `runIsolated` spawns the binary with `shell: false`, a timeout, an output cap, Linux `prlimit` when it is present, and an environment that does not include API keys. A missing binary becomes `skipped` on that engine. The rest of the scan still finishes.
+
+| Surface | Engine | Output |
+| --- | --- | --- |
+| Agent configs and skills | cfgaudit 1.24.0 | JSON |
+| GitHub Actions security | zizmor | SARIF |
+| Workflow syntax | actionlint | JSON |
+| Code and LLM sinks | Opengrep plus `rules/agentguard.yml` | JSON |
+| Dependencies, IaC, secrets | Trivy | JSON |
+| Shell scripts | shellcheck | JSON |
+
+cfgaudit is the unmodified release binary. The scan passes `--config /dev/null --claude-version 2.1.148`, so a cloned `.cfgaudit.yml` cannot turn rules off and the binary does not invoke `claude`.
+
+Trivy uses `TRIVY_CACHE_DIR`. The server refreshes that vulnerability database on startup when it is missing or older than a day, and each scan passes `--skip-db-update`. If the database is missing, Trivy still runs misconfiguration and secret checks and the engine detail says CVE checks were skipped.
+
+Findings that share a file, a starting line, and the same primary OWASP Top 10 and LLM categories become one card. The card keeps every engine and rule id. Every finding is tagged with OWASP Top 10 2021, OWASP LLM Top 10 2025, and OWASP MCP Top 10 2025.
+
+Reports are rows in a SQLite file, `data/reports.db` unless `AGENTGUARD_DATA` is set. Export the same row as JSON or SARIF from the report page.
+
+## How this differs from cfgaudit
+
+[cfgaudit](https://github.com/cfgaudit/cfgaudit) is an offline CLI, a Docker image, and a GitHub Action. Its site, [cfgaudit.github.io](https://cfgaudit.github.io/), is documentation. It does not host a scanner.
+
+AgentGuard Report runs that same cfgaudit binary as one engine. The other engines cover GitHub Actions, shell, dependencies, IaC, secrets, and code-level sinks, including model-output sinks. You do not install the stack to ask for a report. The permalink stays on `owner--repo`. The OWASP tags are one vocabulary across engines. Each card has a plain-English impact and a suggested fix, from Grok when `XAI_API_KEY` is set and from the rule text otherwise.
+
+## Rules
+
+`rules/agentguard.yml` is a starter pack written for this repository and covered by the MIT license. It is not `semgrep-rules` and it is not `opengrep-rules`. The pack looks for remote install scripts, `eval` and `exec`, shell injection, server-side request sinks, prompt-injection text in agent instruction files, and model output passed to a shell or `Function`.
+
+## Development
+
+```bash
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm test:e2e
+```
+
+`pnpm test:e2e` starts the app and clicks through the landing page and the sample report in Chromium. Install the scanner binaries first so the sample report has findings. The first run also installs the Playwright browser with `pnpm exec playwright install chromium`.
+
+`AGENTGUARD_REQUIRE_ENGINES=1 pnpm test` fails when a v1 binary is missing. The planted tree is `fixtures/planted-agent`. It includes a `.cfgaudit.yml` that tries to disable rules. The fixture test expects cfgaudit to report them anyway.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the plugin steps.
+
+## License
+
+This repository is MIT. See [LICENSE](LICENSE).
+
+The scanner binaries are separate programs and keep their own licenses:
+
+| Binary | License | In this repo |
+| --- | --- | --- |
+| cfgaudit | Apache-2.0 | [third_party/cfgaudit/LICENSE](third_party/cfgaudit/LICENSE). The v1.24.0 tag does not ship a NOTICE file. |
+| Trivy | Apache-2.0 | [third_party/trivy/LICENSE](third_party/trivy/LICENSE) and [NOTICE](third_party/trivy/NOTICE) |
+| zizmor, actionlint | MIT | upstream release |
+| Opengrep | LGPL-2.1 | unmodified binary, run as a separate process |
+| shellcheck | GPL-3.0 | OS package, separate process |
