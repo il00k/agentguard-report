@@ -93,8 +93,20 @@ test("the HTTP API rejects a non-GitHub URL and serves a stored report", async (
     body: JSON.stringify({ url: "https://127.0.0.1/a/b" }),
   });
   assert.equal(bad.status, 422);
+  assert.equal(bad.headers.get("cache-control"), "no-store");
+  assert.equal(bad.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+  const health = await fetch(`http://127.0.0.1:${String(port)}/api/health`);
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get("cache-control"), "no-store");
+  assert.equal(health.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+  const missing = await fetch(`http://127.0.0.1:${String(port)}/api/does-not-exist`);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("cache-control"), "no-store");
+  const page = await fetch(`http://127.0.0.1:${String(port)}/`);
+  assert.equal(page.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
   const got = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${report.id}`);
   assert.equal(got.status, 200);
+  assert.equal(got.headers.get("cache-control"), "no-store");
   const body: unknown = await got.json();
   assert.equal(parseReport(body)?.id, report.id);
   const sarif = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${report.id}/export.sarif`);

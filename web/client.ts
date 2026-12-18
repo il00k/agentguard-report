@@ -1,4 +1,4 @@
-import { BYOK_HEADER, byokCopy, isByokNote } from "../src/domain/byok.ts";
+import { BYOK_HEADER, byokConfirmMessage, byokCopy, isByokNote } from "../src/domain/byok.ts";
 import {
   findingFixPrompt,
   incompleteScanners,
@@ -131,25 +131,34 @@ function wireForm(): void {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     error.textContent = "";
+    const field = document.querySelector("#xai-key");
+    const confirm = document.querySelector("#byok-confirm");
+    const pendingKey = field instanceof HTMLInputElement ? field.value.trim() : "";
+    if (pendingKey.length > 0 && (!(confirm instanceof HTMLInputElement) || !confirm.checked)) {
+      error.textContent = byokConfirmMessage();
+      status.textContent = "";
+      return;
+    }
     status.textContent = "Scanning. This page stays here until the report is ready.";
     button.disabled = true;
     input.disabled = true;
     void (async () => {
       let secret: string | undefined;
       const headers: Record<string, string> = { "content-type": "application/json" };
-      const field = document.querySelector("#xai-key");
+      const payload: { url: string; byokRiskAccepted?: boolean } = { url: input.value };
       try {
         if (field instanceof HTMLInputElement) {
           secret = field.value.trim();
           field.value = "";
           if (secret.length > 0) {
             headers[BYOK_HEADER] = secret;
+            payload.byokRiskAccepted = true;
           }
         }
         const response = await fetch("/api/scans", {
           method: "POST",
           headers,
-          body: JSON.stringify({ url: input.value }),
+          body: JSON.stringify(payload),
         });
         const body: unknown = await response.json();
         const note = isRecord(body) && typeof body.grokNote === "string" ? body.grokNote : undefined;

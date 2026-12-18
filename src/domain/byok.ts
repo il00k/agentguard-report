@@ -74,7 +74,7 @@ export function byokCopy(caps: ByokCaps = BYOK_CAPS): { how: string; scope: stri
   return {
     how: "Paste an xAI API key from the xAI console when you want Grok to write this scan. The field is optional. Leave it blank and the scan uses the server key when one is set, or the built-in explanation.",
     scope: "The key lasts for this run only. The server uses it for this scan's Grok explanations and fix prompts. The next scan does not receive it.",
-    wipe: `The server holds the key in memory for this run and drops that reference in a finally block when the run finishes, fails, or hits a cap. It is not written to SQLite, disk, the response, the HTML, or logs. This browser does not put it in localStorage, sessionStorage, or cookies, and the field is cleared when the request is sent. ${byokCapSentence(caps)}`,
+    wipe: `The server holds the key in memory for this run and drops that reference in a finally block when the run finishes, fails, or hits a cap. Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. This browser does not put it in localStorage, sessionStorage, or cookies, and the field is cleared when the request is sent. ${byokCapSentence(caps)}`,
   };
 }
 
@@ -85,6 +85,40 @@ export function byokShapeMessage(): string {
 export function byokHeaderOnlyMessage(): string {
   return "Send the xAI key in the X-AgentGuard-XAI-Key header. The URL and the JSON body are refused.";
 }
+
+export function byokConfirmMessage(): string {
+  return "Tick the acknowledgement before sending a key.";
+}
+
+export function byokRiskAccepted(payload: Record<string, unknown>): boolean {
+  return payload.byokRiskAccepted === true;
+}
+
+export const BYOK_HELPER_TITLE = "Use a throwaway key.";
+
+export const BYOK_HELPER_STEPS = [
+  "Create a dedicated xAI key just for this scan. Don't paste a key you use anywhere else.",
+  "Make it expire quickly. The xAI console's Expiry menu offers 1, 5, 30 or 90 days, or a date. The shortest is 1 day. For a 5-minute expiry, set expireTime through the xAI Management API. Otherwise revoke the key right after the scan: Console, API Keys, the key's menu, Disable key or Delete key.",
+  "Fund your xAI team with a small prepaid balance and turn off auto top-up. xAI has no per-key dollar cap, so the balance is your real spending limit.",
+  "Restrict the key to the chat endpoint and the model you need, and set a low tokens-per-minute limit.",
+] as const;
+
+export const BYOK_CHECKBOX_LABEL =
+  "I am using a temporary restricted key, and I will revoke it after this scan.";
+
+export const BYOK_DISCLAIMER =
+  "Use a temporary, restricted, low-balance key and revoke it after this scan, or run the tool locally. Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure.";
+
+export const BYOK_CLEAR_HELP =
+  "Clear key empties the key field in this browser. It does not contact the server. The field is also cleared when a scan request is sent. If a scan is already running, the server holds that key in memory until the run finishes, fails, the browser disconnects, or a cap hits, then drops that copy.";
+
+export const BYOK_LOCAL_TITLE = "Safest option: run it yourself";
+
+export const BYOK_LOCAL_BODY =
+  "If you don't want to trust a hosted service with your key, run AgentGuard on your own machine.";
+
+export const BYOK_LOG_QUALIFIER =
+  "Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure.";
 
 export function byokRateMessage(caps: ByokCaps = BYOK_CAPS): string {
   const hours = Math.round(caps.ipWindowMs / 3_600_000);
@@ -198,8 +232,12 @@ export function scrubText(value: string, secret: string | undefined): string {
 }
 
 export function scrubError(error: unknown, secret: string | undefined): unknown {
-  if (secret === undefined || !(error instanceof Error)) {
+  if (secret === undefined) {
     return error;
+  }
+  if (!(error instanceof Error)) {
+    const text = typeof error === "string" ? error : String(error);
+    return text.includes(secret) ? scrubText(text, secret) : error;
   }
   const stack = error.stack ?? "";
   if (!error.message.includes(secret) && !stack.includes(secret)) {

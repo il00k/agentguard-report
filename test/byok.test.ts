@@ -10,6 +10,7 @@ import {
   BYOK_HEADER,
   ByokRunCanceled,
   byokCapSentence,
+  byokConfirmMessage,
   byokCopy,
   byokHeaderOnlyMessage,
   byokRateMessage,
@@ -17,6 +18,7 @@ import {
   byokShapeMessage,
   byokTableMessage,
   byokTimeoutMessage,
+  BYOK_LOG_QUALIFIER,
   createByokRateGate,
   type ByokRateGate,
   leaseKey,
@@ -35,6 +37,7 @@ import { openStore, type ReportStore } from "../src/store/reports.ts";
 const KEY = "xai-test-fixture-key-0001";
 const SERVER_KEY = "server-key-not-used-0001";
 const REPO_URL = "https://github.com/octocat/hello-world";
+const SCAN_BODY = JSON.stringify({ url: REPO_URL, byokRiskAccepted: true });
 
 function input(id: string): ExplainInput {
   return {
@@ -151,6 +154,7 @@ async function harness(options?: {
   timeoutMs?: number;
   maxConcurrentScans?: number;
   gate?: ByokRateGate;
+  trustRailwayProxy?: boolean;
 }): Promise<Harness> {
   resetInflight();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-byok-"));
@@ -165,6 +169,7 @@ async function harness(options?: {
     maxConcurrentScans: options?.maxConcurrentScans,
     byokRunTimeoutMs: options?.timeoutMs,
     byokRateGate: options?.gate ?? createByokRateGate(),
+    trustRailwayProxy: options?.trustRailwayProxy,
     executeScan: async (execution) => {
       calls.push(execution);
       if (options?.execute) {
@@ -208,10 +213,14 @@ test("the caps are one sentence the page and the docs share", () => {
   assert.match(sentence, new RegExp(String(BYOK_CAPS.maxRunsPerIp)));
   const copy = byokCopy();
   assert.ok(copy.wipe.includes(sentence));
+  assert.ok(copy.wipe.includes(BYOK_LOG_QUALIFIER));
+  assert.equal(copy.wipe.includes("or logs."), false);
   for (const file of ["README.md", "SECURITY.md"]) {
     const text = fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
     assert.match(text, /X-AgentGuard-XAI-Key/);
     assert.ok(text.includes(sentence), file);
+    assert.ok(text.includes(BYOK_LOG_QUALIFIER), file);
+    assert.equal(text.includes("not written to SQLite, disk, the response, the HTML, or logs"), false);
   }
 });
 
@@ -355,7 +364,7 @@ test("the scan response and the database omit the visitor key on success and on 
       const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
         method: "POST",
         headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-        body: JSON.stringify({ url: REPO_URL }),
+        body: SCAN_BODY,
       });
       const text = await response.text();
       assert.equal(response.status, 200);
@@ -392,7 +401,7 @@ test("a thrown error is scrubbed and the key is still released", async () => {
       const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
         method: "POST",
         headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-        body: JSON.stringify({ url: REPO_URL }),
+        body: SCAN_BODY,
       });
       const text = await response.text();
       assert.equal(response.status, 500);
@@ -418,13 +427,13 @@ test("a missing key does not forward a previous visitor key", async () => {
     const withKey = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     assert.equal(withKey.status, 200);
     const without = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     assert.equal(without.status, 200);
     assert.equal(app.calls[0]?.byok?.read(), undefined);
@@ -442,7 +451,7 @@ test("the key is refused in the URL and in the JSON body", async () => {
       const query = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans?key=${KEY}`, {
         method: "POST",
         headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-        body: JSON.stringify({ url: REPO_URL }),
+        body: SCAN_BODY,
       });
       const queryText = await query.text();
       assert.equal(query.status, 400);
@@ -458,7 +467,7 @@ test("the key is refused in the URL and in the JSON body", async () => {
       const shaped = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
         method: "POST",
         headers: { "content-type": "application/json", [BYOK_HEADER]: "not a key" },
-        body: JSON.stringify({ url: REPO_URL }),
+        body: SCAN_BODY,
       });
       assert.equal(shaped.status, 400);
       assert.equal(await shaped.text(), JSON.stringify({ error: byokShapeMessage() }));
@@ -487,7 +496,7 @@ test("the run cap stops the response and does not save a late report", async () 
     const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     const text = await response.text();
     assert.equal(response.status, 408);
@@ -514,13 +523,13 @@ test("bring-your-own-key runs stop after the address cap and do not bypass a bus
     const first = fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     await new Promise((resolve) => setTimeout(resolve, 30));
     const busy = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     assert.equal(busy.status, 429);
     assert.match(await busy.text(), /Too many scans/);
@@ -536,7 +545,7 @@ test("bring-your-own-key runs stop after the address cap and do not bypass a bus
       const response = await fetch(`http://127.0.0.1:${String(limited.port)}/api/scans`, {
         method: "POST",
         headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-        body: JSON.stringify({ url: REPO_URL }),
+        body: SCAN_BODY,
       });
       assert.equal(response.status, 200);
       await response.arrayBuffer();
@@ -544,7 +553,7 @@ test("bring-your-own-key runs stop after the address cap and do not bypass a bus
     const blocked = await fetch(`http://127.0.0.1:${String(limited.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     const text = await blocked.text();
     assert.equal(blocked.status, 429);
@@ -554,7 +563,7 @@ test("bring-your-own-key runs stop after the address cap and do not bypass a bus
     const plain = await fetch(`http://127.0.0.1:${String(limited.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     assert.equal(plain.status, 200);
     await plain.arrayBuffer();
@@ -576,13 +585,13 @@ test("a visitor scan does not reuse an in-flight scan, and the reverse is also t
     const first = fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     const visitor = fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(app.calls.length, 2);
@@ -619,7 +628,7 @@ test("closing the response before it finishes aborts the scan and drops the key"
     }),
   });
   try {
-    const body = JSON.stringify({ url: REPO_URL });
+    const body = SCAN_BODY;
     const request = http.request({
       host: "127.0.0.1",
       port: app.port,
@@ -678,7 +687,7 @@ test("a timed-out visitor scan frees its concurrency slot", async () => {
     const first = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     assert.equal(first.status, 408);
     await first.arrayBuffer();
@@ -688,7 +697,7 @@ test("a timed-out visitor scan frees its concurrency slot", async () => {
       const second = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url: REPO_URL }),
+        body: SCAN_BODY,
       });
       status = second.status;
       await second.arrayBuffer();
@@ -730,7 +739,7 @@ test("a full address table does not say the new address used its own allowance",
     const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
-      body: JSON.stringify({ url: REPO_URL }),
+      body: SCAN_BODY,
     });
     const text = await response.text();
     assert.equal(response.status, 429);
@@ -756,7 +765,7 @@ test("a disconnect while the body is still arriving does not keep the key", asyn
     }),
   });
   try {
-    const body = JSON.stringify({ url: REPO_URL });
+    const body = SCAN_BODY;
     const request = http.request({
       host: "127.0.0.1",
       port: app.port,
@@ -775,5 +784,205 @@ test("a disconnect while the body is still arriving does not keep the key", asyn
     assert.equal(held, false);
   } finally {
     await app.close();
+  }
+});
+
+test("a keyed scan without the risk confirmation is refused", async () => {
+  const app = await harness();
+  try {
+    const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
+      body: JSON.stringify({ url: REPO_URL }),
+    });
+    const text = await response.text();
+    assert.equal(response.status, 400);
+    assert.equal(text, JSON.stringify({ error: byokConfirmMessage() }));
+    assert.equal(text.includes(KEY), false);
+    assert.equal(app.calls.length, 0);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  } finally {
+    await app.close();
+  }
+});
+
+test("spoofed X-Forwarded-For values do not bypass the keyed scan cap", async () => {
+  const app = await harness();
+  try {
+    for (let index = 0; index < BYOK_CAPS.maxRunsPerIp; index += 1) {
+      const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [BYOK_HEADER]: KEY,
+          "x-forwarded-for": `198.51.100.${String(index + 1)}`,
+          "x-real-ip": `203.0.113.${String(index + 1)}`,
+        },
+        body: SCAN_BODY,
+      });
+      assert.equal(response.status, 200);
+      await response.arrayBuffer();
+    }
+    const blocked = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [BYOK_HEADER]: KEY,
+        "x-forwarded-for": "198.51.100.99, 192.0.2.10",
+        "x-real-ip": "203.0.113.99",
+      },
+      body: SCAN_BODY,
+    });
+    assert.equal(blocked.status, 429);
+    assert.equal(await blocked.text(), JSON.stringify({ error: byokRateMessage() }));
+    assert.equal(app.calls.length, BYOK_CAPS.maxRunsPerIp);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a zero-finding keyed scan still counts toward the address cap", async () => {
+  const empty = sampleReport();
+  empty.findings = [];
+  empty.risk = { score: 0, label: "clean", counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 } };
+  const app = await harness({
+    execute: (execution) => {
+      execution.onGrok?.({ mode: "byok", outcome: "capped" });
+      return Promise.resolve(empty);
+    },
+  });
+  try {
+    for (let index = 0; index < BYOK_CAPS.maxRunsPerIp; index += 1) {
+      const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
+        body: SCAN_BODY,
+      });
+      assert.equal(response.status, 200);
+      await response.arrayBuffer();
+    }
+    const blocked = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [BYOK_HEADER]: KEY },
+      body: SCAN_BODY,
+    });
+    assert.equal(blocked.status, 429);
+    await blocked.arrayBuffer();
+  } finally {
+    await app.close();
+  }
+});
+
+test("Railway mode keys the cap on X-Real-IP and ignores a spoofed forwarded prefix", async () => {
+  const app = await harness({ trustRailwayProxy: true });
+  try {
+    for (let index = 0; index < BYOK_CAPS.maxRunsPerIp; index += 1) {
+      const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [BYOK_HEADER]: KEY,
+          "x-real-ip": "203.0.113.40",
+          "x-forwarded-for": `198.51.100.${String(index + 1)}, 203.0.113.40`,
+        },
+        body: SCAN_BODY,
+      });
+      assert.equal(response.status, 200);
+      await response.arrayBuffer();
+    }
+    const blocked = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [BYOK_HEADER]: KEY,
+        "x-real-ip": "203.0.113.40",
+        "x-forwarded-for": "192.0.2.77, 203.0.113.40",
+      },
+      body: SCAN_BODY,
+    });
+    assert.equal(blocked.status, 429);
+    await blocked.arrayBuffer();
+    const other = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [BYOK_HEADER]: KEY,
+        "x-real-ip": "203.0.113.41",
+        "x-forwarded-for": "192.0.2.77, 203.0.113.41",
+      },
+      body: SCAN_BODY,
+    });
+    assert.equal(other.status, 200);
+    await other.arrayBuffer();
+  } finally {
+    await app.close();
+  }
+});
+
+test("an xAI 401 and a timeout on a scan with findings leave the canary key out of logs and the response", async () => {
+  const cases: Array<{ name: string; fetchImpl: typeof fetch }> = [
+    {
+      name: "unauthorized",
+      fetchImpl: async () => Response.json({ error: KEY }, { status: 401 }),
+    },
+    {
+      name: "timeout",
+      fetchImpl: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          if (signal?.aborted) {
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+            return;
+          }
+          signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error(`timeout ${KEY}`), { name: "AbortError" }));
+          });
+        }),
+    },
+  ];
+  for (const item of cases) {
+    const app = await harness({
+      execute: async (execution) => {
+        const explained = await explainFindings([input("one")], {}, item.fetchImpl, {
+          byok: true,
+          apiKey: execution.byok?.read(),
+          timeoutMs: 40,
+          maxCalls: 1,
+        });
+        execution.onGrok?.(explained.use);
+        const report = sampleReport();
+        const explanation = explained.byId.get("one");
+        if (report.findings[0] && explanation) {
+          report.findings[0].explanation = explanation;
+        }
+        return report;
+      },
+    });
+    try {
+      const logs = await withStderr(async () => {
+        const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${KEY}`,
+            [BYOK_HEADER]: KEY,
+          },
+          body: SCAN_BODY,
+        });
+        const text = await response.text();
+        const headerDump = JSON.stringify([...response.headers.entries()]);
+        assert.equal(response.status, 200, item.name);
+        assert.equal(text.includes(KEY), false, item.name);
+        assert.equal(headerDump.includes(KEY), false, item.name);
+        assert.match(text, /built-in explanation/);
+      });
+      assert.equal(logs.includes(KEY), false, item.name);
+      assert.equal(logs.toLowerCase().includes("x-agentguard-xai-key"), false, item.name);
+      assert.equal(logs.toLowerCase().includes("authorization"), false, item.name);
+      assert.equal(containsSecret(app.dir, KEY), false, item.name);
+      assert.equal(JSON.stringify(app.errors).includes(KEY), false, item.name);
+    } finally {
+      await app.close();
+    }
   }
 });

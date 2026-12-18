@@ -37,10 +37,29 @@
             <p id="byok-how"></p>
             <p id="byok-scope"></p>
             <p id="byok-wipe"></p>
+            <div class="byok-help" id="byok-help">
+              <p><strong>Use a throwaway key.</strong></p>
+              <ol>
+                <li>Create a dedicated xAI key just for this scan. Don't paste a key you use anywhere else.</li>
+                <li>Make it expire quickly. The xAI console's Expiry menu offers 1, 5, 30 or 90 days, or a date. The shortest is 1 day. For a 5-minute expiry, set <code>expireTime</code> through the xAI Management API. Otherwise revoke the key right after the scan: Console, API Keys, the key's menu, Disable key or Delete key.</li>
+                <li>Fund your xAI team with a small prepaid balance and turn off auto top-up. xAI has no per-key dollar cap, so the balance is your real spending limit.</li>
+                <li>Restrict the key to the chat endpoint and the model you need, and set a low tokens-per-minute limit.</li>
+              </ol>
+            </div>
             <label for="xai-key">xAI API key</label>
             <div class="byok-row">
               <input id="xai-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
               <button id="byok-clear" class="quiet" type="button">Clear key</button>
+            </div>
+            <p class="byok-clear-help" id="byok-clear-help">Clear key empties the key field in this browser. It does not contact the server. The field is also cleared when a scan request is sent. If a scan is already running, the server holds that key in memory until the run finishes, fails, the browser disconnects, or a cap hits, then drops that copy.</p>
+            <label class="byok-confirm" for="byok-confirm">
+              <input id="byok-confirm" type="checkbox" />
+              <span>I am using a temporary restricted key, and I will revoke it after this scan.</span>
+            </label>
+            <p class="byok-disclaimer" id="byok-disclaimer">Use a temporary, restricted, low-balance key and revoke it after this scan, or run the tool locally. Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure.</p>
+            <div class="byok-local" id="byok-local">
+              <p><strong>Safest option: run it yourself</strong></p>
+              <p>If you don't want to trust a hosted service with your key, run AgentGuard on your own machine. <a href="https://github.com/il00k/agentguard-report#run-it-yourself">Local-run instructions</a></p>
             </div>
           </div>
         </details>
