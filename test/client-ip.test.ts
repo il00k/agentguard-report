@@ -13,19 +13,31 @@ test("local requests ignore forwarded headers", () => {
 });
 
 test("Railway mode uses X-Real-IP and does not take a client-supplied forwarded prefix", () => {
+  const edge = { "x-railway-edge": "jfk1" };
   assert.equal(
     clientIpFromRequest(
       "10.0.0.8",
-      { "x-real-ip": "203.0.113.40", "x-forwarded-for": "198.51.100.1, 203.0.113.40" },
+      { ...edge, "x-real-ip": "203.0.113.40", "x-forwarded-for": "198.51.100.1, 203.0.113.40" },
       true,
     ),
     "203.0.113.40",
   );
   assert.equal(
-    clientIpFromRequest("10.0.0.8", { "x-forwarded-for": "198.51.100.1, 192.0.2.9" }, true),
+    clientIpFromRequest("10.0.0.8", { ...edge, "x-forwarded-for": "198.51.100.1, 192.0.2.9" }, true),
     "192.0.2.9",
   );
-  assert.equal(clientIpFromRequest("10.0.0.8", { "x-forwarded-for": "203.0.113.8" }, true), "203.0.113.8");
+  assert.equal(clientIpFromRequest("10.0.0.8", { ...edge, "x-forwarded-for": "203.0.113.8" }, true), "203.0.113.8");
+});
+
+test("Railway mode ignores forwarded headers from a private caller without edge headers", () => {
+  assert.equal(
+    clientIpFromRequest("10.0.0.8", { "x-real-ip": "203.0.113.40", "x-forwarded-for": "198.51.100.1" }, true),
+    "10.0.0.8",
+  );
+  assert.equal(
+    clientIpFromRequest("203.0.113.9", { "x-railway-edge": "jfk1", "x-real-ip": "198.51.100.7" }, true),
+    "203.0.113.9",
+  );
 });
 
 test("Railway detection looks at Railway environment variables", () => {

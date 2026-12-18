@@ -5,13 +5,15 @@ import type { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { BYOK_HEADER } from "../src/domain/byok.ts";
-import { createApp, resetInflight } from "../src/http/server.ts";
+import { BYOK_HEADER, byokRejectedNote } from "../src/domain/byok.ts";
+import { explainFindings, type ExplainInput } from "../src/domain/explain.ts";
+import { reportIdFor, type Report } from "../src/domain/model.ts";
+import { createApp, resetInflight, type AppDeps } from "../src/http/server.ts";
 import { packageRoot } from "../src/paths.ts";
 import { openStore } from "../src/store/reports.ts";
 
 const CANARY = "xai-FAKEKEYTESTCANARY0001";
-const REPO_URL = "https://github.com/il00k/agentguard-report";
+const REPO_URL = "https://github.com/octocat/hello-world";
 const SCAN_BODY = JSON.stringify({ url: REPO_URL, byokRiskAccepted: true });
 const ROOT = packageRoot();
 
@@ -70,14 +72,75 @@ function agentguardTemps(): string[] {
     .map((name) => path.join(os.tmpdir(), name));
 }
 
+function finding(): ExplainInput {
+  return {
+    id: "one",
+    title: "eval",
+    message: "eval runs a string",
+    path: "src/handler.py",
+    startLine: 4,
+    severity: "high",
+    rules: ["agentguard.python-eval"],
+    owasp: {
+      top10: ["A03:2021 Injection"],
+      llm: ["LLM05:2025 Improper Output Handling"],
+      mcp: ["MCP05:2025 Command Injection & Execution"],
+    },
+    fixHint: "Use json.loads.",
+    snippet: "eval(user_code)",
+  };
+}
+
+function sampleReport(): Report {
+  const id = reportIdFor("octocat", "hello-world");
+  assert.ok(id);
+  return {
+    version: 1,
+    id,
+    source: { kind: "github", url: REPO_URL, owner: "octocat", repo: "hello-world" },
+    commitSha: null,
+    scannedAt: "2026-12-18T00:00:00.000Z",
+    risk: { score: 25, label: "medium", counts: { critical: 0, high: 1, medium: 0, low: 0, info: 0 } },
+    engines: {
+      cfgaudit: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+      zizmor: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+      actionlint: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+      opengrep: { state: "ok", detail: "opengrep", durationMs: 10, findingCount: 1 },
+      trivy: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+      shellcheck: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+    },
+    findings: [
+      {
+        id: "one",
+        engines: ["opengrep"],
+        rules: ["agentguard.python-eval"],
+        title: "eval",
+        message: "eval runs a string",
+        severity: "high",
+        path: "src/handler.py",
+        startLine: 4,
+        endLine: 4,
+        snippet: "eval(user_code)",
+        owasp: {
+          top10: ["A03:2021 Injection"],
+          llm: ["LLM05:2025 Improper Output Handling"],
+          mcp: ["MCP05:2025 Command Injection & Execution"],
+        },
+        explanation: { source: "fallback", impact: "Impact in src/handler.py at line 4.", fix: "Remove eval." },
+      },
+    ],
+    omittedFindings: 0,
+  };
+}
+
 function grokOk(): typeof fetch {
   return async () =>
     Response.json({
-      choices: [{ message: { content: JSON.stringify({ items: [{ id: "none", impact: "Impact.", fix: "Fix." }] }) } }],
+      choices: [{ message: { content: JSON.stringify({ items: [{ id: "one", impact: "Impact.", fix: "Fix." }] }) } }],
     });
 }
 
-test("a canary key is absent from disk, logs, responses, and HTML after success, 401, timeout, and disconnect", { timeout: 180_000 }, async () => {
+test("a canary key is absent from disk, logs, responses, and HTML after success, 401, timeout, and disconnect", { timeout: 60_000 }, async () => {
   resetInflight();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-canary-"));
   const dataDir = path.join(dir, "data");
@@ -110,14 +173,36 @@ test("a canary key is absent from disk, logs, responses, and HTML after success,
     return grokOk()(url, init);
   };
 
-  const server = createApp({
+  const deps: AppDeps = {
     store,
     rulesDir: path.join(ROOT, "rules"),
     trivyCacheDir: path.join(dir, "trivy"),
     webDir: path.join(ROOT, "web"),
     fetchImpl,
-    byokRunTimeoutMs: 8_000,
-  });
+    executeScan: async (execution) => {
+      const work = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-canary-work-"));
+      try {
+        fs.writeFileSync(path.join(work, "scan.txt"), "scan work without the visitor key\n");
+        const explained = await explainFindings([finding()], {}, execution.deps.fetchImpl ?? fetch, {
+          byok: true,
+          apiKey: execution.byok?.read(),
+          timeoutMs: 20_000,
+          maxCalls: 1,
+          signal: execution.signal,
+        });
+        execution.onGrok?.(explained.use);
+        const report = sampleReport();
+        const explanation = explained.byId.get("one");
+        if (report.findings[0] && explanation) {
+          report.findings[0].explanation = explanation;
+        }
+        return report;
+      } finally {
+        fs.rmSync(work, { recursive: true, force: true });
+      }
+    },
+  };
+  const server = createApp(deps);
   const port = await listen(server);
   const tempsBefore = new Set(agentguardTemps());
 
@@ -143,9 +228,10 @@ test("a canary key is absent from disk, logs, responses, and HTML after success,
     const rejectedText = await rejected.text();
     responses.push(rejectedText, JSON.stringify([...rejected.headers.entries()]));
     assert.equal(rejected.status, 200);
-    assert.match(rejectedText, /rejected/);
+    assert.equal(rejectedText.includes(byokRejectedNote()), true);
 
     mode = "timeout";
+    deps.byokRunTimeoutMs = 1_500;
     const timed = await fetch(`http://127.0.0.1:${String(port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json", [BYOK_HEADER]: CANARY },

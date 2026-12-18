@@ -882,6 +882,7 @@ test("Railway mode keys the cap on X-Real-IP and ignores a spoofed forwarded pre
         headers: {
           "content-type": "application/json",
           [BYOK_HEADER]: KEY,
+          "x-railway-edge": "jfk1",
           "x-real-ip": "203.0.113.40",
           "x-forwarded-for": `198.51.100.${String(index + 1)}, 203.0.113.40`,
         },
@@ -895,6 +896,7 @@ test("Railway mode keys the cap on X-Real-IP and ignores a spoofed forwarded pre
       headers: {
         "content-type": "application/json",
         [BYOK_HEADER]: KEY,
+        "x-railway-edge": "jfk1",
         "x-real-ip": "203.0.113.40",
         "x-forwarded-for": "192.0.2.77, 203.0.113.40",
       },
@@ -907,6 +909,7 @@ test("Railway mode keys the cap on X-Real-IP and ignores a spoofed forwarded pre
       headers: {
         "content-type": "application/json",
         [BYOK_HEADER]: KEY,
+        "x-railway-edge": "jfk1",
         "x-real-ip": "203.0.113.41",
         "x-forwarded-for": "192.0.2.77, 203.0.113.41",
       },

@@ -44,7 +44,7 @@ The server keeps the key in memory for that run. A `finally` block drops the ref
 
 A keyed scan requires the acknowledgement checkbox. The browser will not send a key until that box is ticked, and `POST /api/scans` rejects a keyed request whose JSON body does not set `byokRiskAccepted` to `true`. Use a temporary, restricted, low-balance key and revoke it after the scan, or run the tool locally.
 
-A run stops at 120 seconds. The Grok call stops at 20 seconds. The server sends at most 8 findings in 1 Grok request. One address can start 4 of these scans in 1 hour. The cap counts every scan that carries a key, including a repository with zero findings and a scan that never calls Grok. On Railway the address is the client IP Railway's proxy sets in `X-Real-IP`. If that header is missing, the process uses a single-hop `X-Forwarded-For`, or the rightmost hop when the header has more than one address, so a client-supplied prefix cannot choose the bucket. Outside Railway the address is the socket remote address, and forwarded headers are ignored.
+A run stops at 120 seconds. The Grok call stops at 20 seconds. The server sends at most 8 findings in 1 Grok request. One address can start 4 of these scans in 1 hour. The cap counts every scan that carries a key, including a repository with zero findings and a scan that never calls Grok. On Railway the address is the client IP Railway's proxy sets in `X-Real-IP`, and only when the connection comes from a private proxy address and carries a Railway edge request header. If that header is missing, the process uses a single-hop `X-Forwarded-For`, or the rightmost hop when the header has more than one address, so a client-supplied prefix cannot choose the bucket. A private-network caller without those edge headers is keyed by the socket address. Outside Railway the address is the socket remote address, and forwarded headers are ignored.
 
 Use a throwaway key: create a dedicated xAI key for the scan, give it a short expiry or revoke it afterward, fund the team with a small prepaid balance and turn off auto top-up, and restrict the key to the chat endpoint and model you need.
 
@@ -57,15 +57,15 @@ Requirements: Docker, and a local checkout of this repository.
 ```bash
 docker build -t agentguard-report .
 docker run --rm -p 127.0.0.1:8080:8080 \
-  --read-only --tmpfs /tmp \
-  --tmpfs /data:rw,uid=1000,gid=1000,mode=1777 \
-  --tmpfs /var/lib/agentguard/trivy:rw,uid=1000,gid=1000,mode=1777 \
+  --read-only --tmpfs /tmp:rw,size=512m \
+  --tmpfs /data:rw,uid=1000,gid=1000,mode=1777,size=128m \
+  --tmpfs /var/lib/agentguard/trivy:rw,uid=1000,gid=1000,mode=1777,size=3g \
   --cap-drop ALL --security-opt no-new-privileges \
   -e XAI_API_KEY="$XAI_API_KEY" \
   agentguard-report
 ```
 
-The image writes SQLite reports under `/data` and the Trivy cache under `/var/lib/agentguard/trivy`. Those paths, and `/tmp` for clone work, need the tmpfs mounts above when the root filesystem is read-only. Open http://127.0.0.1:8080.
+The image writes SQLite reports under `/data` and the Trivy cache under `/var/lib/agentguard/trivy`. Those paths, and `/tmp` for clone work, need the tmpfs mounts above when the root filesystem is read-only. The sizes leave room for a 50 MB checkout plus Git metadata, and for the Trivy database written at startup. Open http://127.0.0.1:8080.
 
 Practices:
 
