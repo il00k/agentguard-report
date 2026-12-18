@@ -1,3 +1,4 @@
+import os from "node:os";
 import { runIsolated } from "../process/run-isolated.ts";
 import { resolveBinary } from "../process/which.ts";
 import type { RawFinding } from "../domain/model.ts";
@@ -5,11 +6,12 @@ import { failed, skipped, succeeded, timedOut, type EngineRun, type ScanContext 
 
 const versions = new Map<string, Promise<string>>();
 
-async function toolVersion(binary: string, args: string[], homeDir: string): Promise<string> {
+async function toolVersion(binary: string, args: string[]): Promise<string> {
   const cached = versions.get(binary);
   if (cached) {
     return cached;
   }
+  const homeDir = os.tmpdir();
   const pending = runIsolated({
     command: binary,
     args,
@@ -18,14 +20,21 @@ async function toolVersion(binary: string, args: string[], homeDir: string): Pro
     timeoutMs: 8_000,
     maxOutputBytes: 20_000,
   }).then((result) => {
-    if (!result.ok) {
+    const forget = () => {
+      versions.delete(binary);
       return "unknown";
+    };
+    if (!result.ok || result.exitCode !== 0) {
+      return forget();
     }
     const line = `${result.stdout}\n${result.stderr}`
       .split("\n")
       .map((part) => part.trim())
       .find((part) => part.length > 0);
-    return line && line.length < 120 ? line : "unknown";
+    if (line === undefined || line.length >= 120) {
+      return forget();
+    }
+    return line;
   });
   versions.set(binary, pending);
   return pending;
@@ -74,7 +83,7 @@ export async function runEngine(options: {
   }
   const started = Date.now();
   const version = await waitOrAbort(
-    toolVersion(binary, options.versionArgs, options.context.homeDir),
+    toolVersion(binary, options.versionArgs),
     options.context.signal,
   );
   if (version === undefined || options.context.signal?.aborted) {
