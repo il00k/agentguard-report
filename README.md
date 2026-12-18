@@ -98,7 +98,10 @@ AgentGuard Report runs that same cfgaudit binary as one engine. The other engine
 pnpm typecheck
 pnpm lint
 pnpm test
+pnpm test:e2e
 ```
+
+`pnpm test:e2e` starts the app and clicks through the landing page and the sample report in Chromium. Install the scanner binaries first so the sample report has findings. The first run also installs the Playwright browser with `pnpm exec playwright install chromium`.
 
 `AGENTGUARD_REQUIRE_ENGINES=1 pnpm test` fails when a v1 binary is missing. The planted tree is `fixtures/planted-agent`. It includes a `.cfgaudit.yml` that tries to disable rules. The fixture test expects cfgaudit to report them anyway.
 
@@ -117,5 +120,3 @@ The scanner binaries are separate programs and keep their own licenses:
 | zizmor, actionlint | MIT | upstream release |
 | Opengrep | LGPL-2.1 | unmodified binary, run as a separate process |
 | shellcheck | GPL-3.0 | OS package, separate process |
-
-Fraunces and IBM Plex Mono are bundled as WOFF2 files under `web/fonts/` with their SIL Open Font License texts.

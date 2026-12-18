@@ -9,8 +9,11 @@ pnpm install
 pnpm typecheck
 pnpm lint
 pnpm test
+pnpm test:e2e
 pnpm start
 ```
+
+`pnpm test:e2e` is the Playwright click-through. It needs the scanner binaries, because it opens the sample report those binaries produce. Install Chromium once with `pnpm exec playwright install chromium`.
 
 `pnpm start` listens on port 8080. Open http://127.0.0.1:8080.
 
