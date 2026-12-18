@@ -50,40 +50,6 @@ function forwardedHops(value: string): string[] {
   return hops;
 }
 
-function ipv4Octets(ip: string): number[] | undefined {
-  if (!IPV4.test(ip)) {
-    return undefined;
-  }
-  const parts = ip.split(".").map((part) => Number(part));
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
-    return undefined;
-  }
-  return parts;
-}
-
-export function isTrustedProxyPeer(remoteAddress: string | undefined): boolean {
-  const ip = clientAddress(remoteAddress);
-  if (ip === "unknown") {
-    return false;
-  }
-  const octets = ipv4Octets(ip);
-  if (octets !== undefined) {
-    const [a, b] = octets;
-    if (a === undefined || b === undefined) {
-      return false;
-    }
-    return (
-      a === 10 ||
-      a === 127 ||
-      (a === 192 && b === 168) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254)
-    );
-  }
-  return ip === "::1" || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("fe80:");
-}
-
 function railwayEdgeRequest(headers: IncomingHttpHeaders): boolean {
   return headerString(headers, "x-railway-edge") !== undefined || headerString(headers, "x-railway-request-id") !== undefined;
 }
@@ -94,7 +60,7 @@ export function clientIpFromRequest(
   trustRailway: boolean,
 ): string {
   const socketIp = clientAddress(remoteAddress);
-  if (!trustRailway || !isTrustedProxyPeer(remoteAddress) || !railwayEdgeRequest(headers)) {
+  if (!trustRailway || !railwayEdgeRequest(headers)) {
     return socketIp;
   }
   const realIp = headerString(headers, "x-real-ip");

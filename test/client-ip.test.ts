@@ -29,14 +29,17 @@ test("Railway mode uses X-Real-IP and does not take a client-supplied forwarded 
   assert.equal(clientIpFromRequest("10.0.0.8", { ...edge, "x-forwarded-for": "203.0.113.8" }, true), "203.0.113.8");
 });
 
-test("Railway mode ignores forwarded headers from a private caller without edge headers", () => {
+test("Railway mode ignores forwarded headers when the edge request headers are absent", () => {
   assert.equal(
     clientIpFromRequest("10.0.0.8", { "x-real-ip": "203.0.113.40", "x-forwarded-for": "198.51.100.1" }, true),
     "10.0.0.8",
   );
+});
+
+test("Railway mode still reads X-Real-IP when the proxy peer is outside private ranges", () => {
   assert.equal(
     clientIpFromRequest("203.0.113.9", { "x-railway-edge": "jfk1", "x-real-ip": "198.51.100.7" }, true),
-    "203.0.113.9",
+    "198.51.100.7",
   );
 });
 
