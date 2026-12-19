@@ -36,6 +36,23 @@ test("secret-file snippets include dotenv variants", () => {
   assert.equal(isSecretPath("src/environment.ts"), false);
 });
 
+test("a snippet keeps the original line after a multiline private key", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-key-"));
+  fs.writeFileSync(path.join(dir, "app.py"), [
+    "before",
+    "-----BEGIN RSA PRIVATE KEY-----",
+    "MIIEowIBAAKCAQEAprivatekeybodymaterial0001",
+    "-----END RSA PRIVATE KEY-----",
+    "after-the-key",
+    "",
+  ].join("\n"));
+  const snippet = readSnippet(dir, "app.py", 5, 5);
+  assert.match(snippet, /^ {3}5 {2}after-the-key$/m);
+  assert.doesNotMatch(snippet, /privatekeybodymaterial0001/);
+  assert.doesNotMatch(snippet, /BEGIN RSA PRIVATE KEY/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("a snippet stays visible when the checkout path is a symlink", () => {
   const real = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-real-"));
   fs.writeFileSync(path.join(real, "app.ts"), "const value = 1;\n");

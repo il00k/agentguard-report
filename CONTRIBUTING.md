@@ -45,3 +45,5 @@ Put an original rule in `rules/agentguard.yml`. Give it `agentguard-top10`, `age
 ## Reports
 
 A GitHub scan is kept in the owning browser session at `owner--repo`. Scanning again in that browser replaces the previous session report. **Clear** deletes it. The sample report uses `.sample--planted-agent`, which cannot collide with a GitHub owner. It is always seeded from synthetic example data. The page labels that data as fake.
+
+A report exports as JSON, SARIF, or PDF from `/api/reports/<id>/export.<kind>`. Each export uses the same session check as the report. `src/domain/sarif-export.ts` and `src/domain/pdf-export.ts` take a `Report` and return the export. They do not read the store or the request. The PDF is built in memory with the DejaVu fonts in `fonts/`. A character those fonts lack prints as `�` instead of failing the export. `test/pdf-export.test.ts` reads the PDF text with `unpdf`, so CI does not need `pdftotext`.

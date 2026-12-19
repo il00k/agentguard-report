@@ -55,7 +55,7 @@ export function challengeUnavailableNote(): string {
 }
 
 export function challengeCappedNote(): string {
-  return "The challenge pass reviewed the highest-severity findings first. Remaining findings stay visible with an uncertain challenge verdict.";
+  return "The challenge pass reviewed Opengrep findings first, then kept every other engine in the budget. Remaining findings stay visible with an uncertain challenge verdict.";
 }
 
 export function isChallengeNote(value: string): boolean {

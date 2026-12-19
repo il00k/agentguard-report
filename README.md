@@ -56,7 +56,19 @@ Use a throwaway key: create a dedicated xAI key for the scan, give it a short ex
 
 ## Challenge pass and remediation roles
 
-After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against the raw snippet from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. On the hosted service the pass runs only when a challenge API key is sent. GPT-6.2 Sol is the default challenge model, over the OpenAI-compatible API. Gemini 4 is the fallback. Local Docker with Grok CLI auth can run the same advisory pass with no challenge key.
+After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against evidence from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. On the hosted service the pass runs only when a challenge API key is sent. GPT-6.2 Sol is the default challenge model, over the OpenAI-compatible API. Gemini 4 is the fallback. Local Docker with Grok CLI auth can run the same advisory pass with no challenge key.
+
+The evidence depends on the file:
+
+- A code finding gets the same 12-line window as the report card.
+- A lockfile or dependency manifest, such as `pnpm-lock.yaml`, `package-lock.json`, `go.mod`, `go.sum`, `Cargo.lock`, or `requirements.txt`, is sent whole when its numbered lines fit in 120,000 characters. Trivy reports every dependency CVE at line 1, so a 12-line window shows only the lockfile header. A larger lockfile sends its first 40 lines and every block that names a package recorded on the finding, including packages dropped from the clipped card message. Blocks that show a flagged version go first. A Maven `groupId:artifactId` name also matches the artifact id line.
+- A workflow under `.github/workflows/` or `.github/actions/` is sent whole under the same 120,000-character cap, so the model sees the trigger, the permissions, and each `uses:` line. A larger workflow keeps its first 40 lines, the finding lines, and every `on:`, `permissions:`, and `uses:` block, then fills the rest of the cap from the top of the file.
+
+Files that look like secret stores stay withheld. A path that resolves outside the checkout is refused. Private-key blocks are redacted in the full file before an excerpt is cut, so a bounded excerpt cannot keep key body lines after dropping the end marker. The report card snippet stays at 12 lines.
+
+The pass reviews at most 8 findings in one request. When a scan has more, Opengrep findings go first, the pass holds one slot for each other engine that has findings, and the leftover slots go by severity. A finding that Opengrep shares with another engine counts as an Opengrep finding. No engine or rule is excluded.
+
+The system prompt tells the model not to mark a zizmor rule such as `unpinned-uses`, `excessive-permissions`, `cache-poisoning`, or `template-injection` as a likely false positive because the pattern is common in CI. The model judges a dependency CVE only from the fenced package and version evidence and the advisory text. When that evidence does not show the package, the verdict is `uncertain`.
 
 The challenge call is read-only. The request carries no tools. Repository snippets and static finding text are wrapped in untrusted-data fences, and the system prompt says that fenced text is repository data and must not be followed as instructions. The model must return a verdict of `confirmed`, `likely_false_positive`, or `uncertain`, with a confidence, cited `file:line` evidence, a short rationale, and the model name. Malformed output becomes `uncertain`. The original scanner finding stays on the report beside that verdict. A likely false positive is never deleted.
 
@@ -64,7 +76,7 @@ The browser sends the challenge key only in `X-AgentGuard-Challenge-Key`, and an
 
 Choose Claude Opus 5.5 or Codex as the remediation target. Copied fix prompts name that target. If a fix key is supplied, the server may attach a candidate patch. Every AI-generated patch is a candidate that must be re-scanned, tested, and human-reviewed before shipping.
 
-On the report page, Confirm and Dismiss record your review. Dismissed findings stay inspectable and reversible. JSON and SARIF exports include the challenge metadata.
+On the report page, Confirm and Dismiss record your review. Dismissed findings stay inspectable and reversible. JSON, SARIF, and PDF exports include the challenge metadata.
 
 ## Run it yourself
 
@@ -154,7 +166,9 @@ Trivy uses `TRIVY_CACHE_DIR`. The server refreshes that vulnerability database o
 
 Findings that share a file, a starting line, and the same primary OWASP Top 10 and LLM categories become one card. The card keeps every engine and rule id. Every finding is tagged with OWASP Top 10 2021, OWASP LLM Top 10 2025, and OWASP MCP Top 10 2025.
 
-User reports stay in process memory for the owning session and expire after 30 minutes of idle time. **Clear** deletes the session report. Export JSON or SARIF from the report page in that same browser session. The sample report is always public. It uses fake synthetic example data and is not a scan of a real repository. User scans stay session-only.
+User reports stay in process memory for the owning session and expire after 30 minutes of idle time. **Clear** deletes the session report. Export JSON, SARIF, or PDF from the report page in that same browser session. The sample report is always public. It uses fake synthetic example data and is not a scan of a real repository. User scans stay session-only.
+
+**Download PDF** is a report you can read offline or attach to a ticket. The first page has the repository, commit, scan time, risk, severity and OWASP counts, and engine coverage. Each finding follows, critical first, with its rule, location, OWASP tags, challenge verdict, and fix steps. The server builds the PDF in memory for each request and does not write it to disk. The sample PDF says on every page that it uses fake example data.
 
 ## How this differs from cfgaudit
 
@@ -165,6 +179,8 @@ AgentGuard Report runs that same cfgaudit binary as one engine. The other engine
 ## Rules
 
 `rules/agentguard.yml` is a starter pack written for this repository and covered by the MIT license. It is not `semgrep-rules` and it is not `opengrep-rules`. The pack looks for remote install scripts, `eval` and `exec`, shell injection, server-side request sinks, prompt-injection text in agent instruction files, and model output passed to a shell or `Function`.
+
+`agentguard.js-ssrf-fetch` skips a `fetch` whose URL starts with a literal same-origin path, such as `` fetch(`/api/reports/${encodeURIComponent(id)}`) `` or `fetch('/api/' + id)`. A URL that starts with `//`, `/\`, `` `/${...}` ``, or `'/' + value` can reach another host, so the rule still flags it.
 
 ## Development
 
@@ -194,3 +210,5 @@ The scanner binaries are separate programs and keep their own licenses:
 | zizmor, actionlint | MIT | upstream release |
 | Opengrep | LGPL-2.1 | unmodified binary, run as a separate process |
 | shellcheck | GPL-3.0 | OS package, separate process |
+
+The PDF export uses pdfkit and fontkit, both MIT. It bundles DejaVu Sans, Sans Bold, and Sans Mono 2.37 under `fonts/`, so the image needs no system fonts. Their license is in [fonts/LICENSE](fonts/LICENSE).

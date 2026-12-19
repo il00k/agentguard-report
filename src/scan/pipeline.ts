@@ -156,6 +156,7 @@ export async function scanDirectory(input: {
         snippet: finding.snippet,
         owasp: finding.owasp,
         explanation,
+        ...(finding.dependencyRefs === undefined ? {} : { dependencyRefs: finding.dependencyRefs }),
       };
     });
     const challengeSecret = input.challengeKey?.read();

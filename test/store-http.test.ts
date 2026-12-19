@@ -235,6 +235,22 @@ test("the HTTP API rejects a non-GitHub URL and serves a stored report", async (
   });
   const sarifBody: unknown = await sarif.json();
   assert.equal(typeof sarifBody === "object" && sarifBody !== null && "version" in sarifBody, true);
+  const pdf = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${report.id}/export.pdf`, {
+    headers: { cookie: `${SESSION_COOKIE}=${saved.tokenHex}` },
+  });
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  assert.equal(
+    pdf.headers.get("content-disposition"),
+    'attachment; filename="agentguard-octocat--hello-world-2026-12-17.pdf"',
+  );
+  assert.equal(pdf.headers.get("cache-control"), "no-store");
+  assert.equal(pdf.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+  assert.equal(pdf.headers.get("x-content-type-options"), "nosniff");
+  assert.ok(pdf.headers.get("content-security-policy"));
+  const pdfBytes = Buffer.from(await pdf.arrayBuffer());
+  assert.equal(pdfBytes.subarray(0, 5).toString("latin1"), "%PDF-");
+  assert.equal(pdf.headers.get("content-length"), String(pdfBytes.length));
   const ownedPage = await fetch(`http://127.0.0.1:${String(port)}/report/${report.id}`, {
     headers: { cookie: `${SESSION_COOKIE}=${saved.tokenHex}` },
   });
@@ -318,6 +334,7 @@ test("unauthenticated and cross-session report reads, exports, and deletes retur
     `/api/reports/${report.id}`,
     `/api/reports/${report.id}/export.json`,
     `/api/reports/${report.id}/export.sarif`,
+    `/api/reports/${report.id}/export.pdf`,
   ];
   for (const pathname of paths) {
     const bare = await fetch(`http://127.0.0.1:${String(port)}${pathname}`);
@@ -373,6 +390,7 @@ test("DELETE removes the session report so later reads and exports return 404", 
     `/api/reports/${report.id}`,
     `/api/reports/${report.id}/export.json`,
     `/api/reports/${report.id}/export.sarif`,
+    `/api/reports/${report.id}/export.pdf`,
     `/report/${report.id}`,
   ]) {
     const response = await fetch(`http://127.0.0.1:${String(port)}${pathname}`, { headers: { cookie } });
@@ -412,6 +430,14 @@ test("the public sample is readable without a cookie when it is seeded", async (
   assert.equal(shownHealth.selfHosted, false);
   const exported = await fetch(`http://127.0.0.1:${String(openPort)}/api/reports/${SAMPLE_REPORT_ID}/export.json`);
   assert.equal(exported.status, 200);
+  const samplePdf = await fetch(`http://127.0.0.1:${String(openPort)}/api/reports/${SAMPLE_REPORT_ID}/export.pdf`);
+  assert.equal(samplePdf.status, 200);
+  assert.equal(samplePdf.headers.get("content-type"), "application/pdf");
+  assert.equal(
+    samplePdf.headers.get("content-disposition"),
+    'attachment; filename="agentguard-sample--planted-agent-2026-12-17.pdf"',
+  );
+  assert.equal(Buffer.from(await samplePdf.arrayBuffer()).subarray(0, 5).toString("latin1"), "%PDF-");
   await closeServer(open);
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });

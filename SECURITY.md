@@ -36,6 +36,10 @@ The challenge pass is a second, advisory review of static findings. On the hoste
 
 Headless `grok -p` is spawned with `shell: false`, an empty temporary working directory, a timeout, and an output cap. The child environment is limited to `HOME`, `PATH`, `LANG`, and `LC_ALL`, plus `GROK_HOME` when that variable is set. API keys and server secrets are not passed to the child. The process uses `--max-turns 1`, `--permission-mode dontAsk`, `--no-memory`, `--no-subagents`, `--disable-web-search`, and `--sandbox enabled`. It does not pass `--json-schema`. The working directory is never the scanned repository and never `/app`. A visitor BYOK key still takes precedence for that scan. Malformed CLI output falls back to the built-in explanation or an `uncertain` challenge verdict. Original scanner findings stay on the report.
 
+The challenge request carries more repository text than the report card. A code finding sends the 12-line snippet. A lockfile, dependency manifest, or workflow file is sent whole when its numbered lines fit in 120,000 characters. A larger file is sent as a bounded excerpt: its first 40 lines, the finding lines, and the matched package or workflow blocks, all within the same 120,000 characters. Files that look like secret stores are withheld. A path that resolves outside the checkout is refused. Private-key blocks are redacted in the full file before an excerpt is cut. The request goes only to the provider that the challenge key belongs to.
+
+The pass reviews at most 8 findings in one request. When a scan has more, Opengrep findings go first, one slot is held for each other engine that has findings, and the leftover slots go by severity. Findings past that cap stay on the report with an `uncertain` verdict.
+
 A candidate patch from Claude Opus 5.5 or Codex is not a shippable change. Re-scan the repository, run tests, and review the patch by hand before using it.
 
 The key is not placed in a Grok prompt, a queue payload, a background job argument, or a persisted structure. This process has no scan queue.
@@ -44,7 +48,7 @@ A keyed request must include `"byokRiskAccepted": true` in the JSON body. The sc
 
 `/api/*` responses send `Cache-Control: no-store`. Every response sends `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The Content-Security-Policy stays limited to this origin. The page loads no third-party scripts.
 
-A successful scan stores the report in process memory and sets an `agentguard_session` cookie (`HttpOnly; SameSite=Strict; Path=/`). The report URL is readable only with that cookie. `GET /api/reports` returns 404. **Clear** deletes the session report. Idle sessions expire after 30 minutes. The sample report is always public and uses fake synthetic example data. User scans stay session-only.
+A successful scan stores the report in process memory and sets an `agentguard_session` cookie (`HttpOnly; SameSite=Strict; Path=/`). The report URL is readable only with that cookie. The JSON, SARIF, and PDF exports use the same check. The PDF is built in memory and is not written to disk. `GET /api/reports` returns 404. **Clear** deletes the session report. Idle sessions expire after 30 minutes. The sample report is always public and uses fake synthetic example data. User scans stay session-only.
 
 A run stops at 120 seconds. The Grok call stops at 20 seconds. The server sends at most 8 findings in 1 Grok request. One address can start 4 of these scans in 1 hour.
 
