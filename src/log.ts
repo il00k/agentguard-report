@@ -5,9 +5,13 @@ const BLOCKED_FIELDS = new Set([
   "request",
   "req",
   "x-agentguard-xai-key",
+  "x-agentguard-challenge-key",
+  "x-agentguard-fix-key",
   "xai_api_key",
   "api_key",
   "apikey",
+  "x-api-key",
+  "x-goog-api-key",
 ]);
 
 export function log(event: string, fields: Record<string, string | number | boolean> = {}): void {

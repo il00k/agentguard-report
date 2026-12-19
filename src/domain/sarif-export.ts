@@ -32,6 +32,10 @@ export function reportToSarif(report: Report): unknown {
             rules: [...rules.values()],
           },
         },
+        properties: {
+          challenge: report.challenge,
+          remediationTarget: report.remediationTarget,
+        },
         results: report.findings.map((finding) => ({
           ruleId: finding.rules[0],
           level: level(finding.severity),
@@ -54,6 +58,8 @@ export function reportToSarif(report: Report): unknown {
             severity: finding.severity,
             owasp: finding.owasp,
             explanationSource: finding.explanation.source,
+            challenge: finding.challenge,
+            candidatePatch: finding.candidatePatch,
           },
         })),
       },

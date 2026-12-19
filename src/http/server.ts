@@ -17,6 +17,7 @@ import {
   createByokRateGate,
   noteForByokUse,
   queryCarriesSecret,
+  leaseKey,
   readByokHeader,
   recordCarriesSecret,
   scrubError,
@@ -27,6 +28,19 @@ import {
 } from "../domain/byok.ts";
 import { clientIpFromRequest, trustsRailwayProxy } from "./client-ip.ts";
 import { reportToSarif } from "../domain/sarif-export.ts";
+import {
+  CHALLENGE_HEADER,
+  FIX_HEADER,
+  challengeNote,
+  CHALLENGE_CAPS,
+  challengeProviderFrom,
+  challengeProviderIssue,
+  readVisitorHeader,
+  remediationTargetFrom,
+  type ChallengeProvider,
+  type ChallengeUse,
+  type RemediationTarget,
+} from "../domain/challenge.ts";
 import { ENGINE_IDS, isReportId, reportIdFor, type Report, type ReportId } from "../domain/model.ts";
 import { resolveBinary } from "../process/which.ts";
 import { log } from "../log.ts";
@@ -49,8 +63,13 @@ export type ScanExecution = {
   id: ReportId;
   deps: AppDeps;
   byok?: KeyLease;
+  challengeKey?: KeyLease;
+  fixKey?: KeyLease;
+  challengeProvider?: ChallengeProvider;
+  remediationTarget?: RemediationTarget;
   signal?: AbortSignal;
   onGrok?: (use: GrokUse) => void;
+  onChallenge?: (use: ChallengeUse) => void;
   fetchImpl?: typeof fetch;
 };
 
@@ -114,18 +133,45 @@ function dropHeader(req: http.IncomingMessage, name: string): string | string[] 
   return value;
 }
 
-function scrubReport(report: Report, secret: string | undefined): Report | undefined {
-  if (secret === undefined) {
-    return report;
+function scrubReport(report: Report, secrets: readonly string[]): Report | undefined {
+  let json = JSON.stringify(report);
+  for (const secret of secrets) {
+    if (secret.length > 0 && json.includes(secret)) {
+      json = scrubText(json, secret);
+    }
   }
-  const json = JSON.stringify(report);
-  if (!json.includes(secret)) {
+  if (json === JSON.stringify(report)) {
     return report;
   }
   try {
-    return parseReport(JSON.parse(scrubText(json, secret)) as unknown);
+    return parseReport(JSON.parse(json) as unknown);
   } catch {
     return undefined;
+  }
+}
+
+function scrubUnknown(error: unknown, secrets: readonly string[]): unknown {
+  let next = error;
+  for (const secret of secrets) {
+    next = scrubError(next, secret);
+  }
+  return next;
+}
+
+function liveSecrets(leases: Array<KeyLease | undefined>): string[] {
+  const secrets: string[] = [];
+  for (const lease of leases) {
+    const value = lease?.read();
+    if (value !== undefined && value.length > 0) {
+      secrets.push(value);
+    }
+  }
+  return secrets;
+}
+
+function releaseLeases(leases: Array<KeyLease | undefined>): void {
+  for (const lease of leases) {
+    lease?.release();
   }
 }
 
@@ -134,7 +180,7 @@ function withRunCap(work: Promise<Report>, ms: number, abort: () => void): Promi
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       abort();
-      reject(new ByokRunCanceled());
+      reject(new ByokRunCanceled(ms));
     }, ms);
   });
   return Promise.race([work, timeout]).finally(() => {
@@ -188,7 +234,17 @@ async function readBody(req: http.IncomingMessage, limit: number): Promise<strin
 async function scanUrl(
   url: string,
   deps: AppDeps,
-  args: { byok?: KeyLease; signal?: AbortSignal; onGrok?: (use: GrokUse) => void; clientIp: string },
+  args: {
+    byok?: KeyLease;
+    challengeKey?: KeyLease;
+    fixKey?: KeyLease;
+    challengeProvider?: ChallengeProvider;
+    remediationTarget?: RemediationTarget;
+    signal?: AbortSignal;
+    onGrok?: (use: GrokUse) => void;
+    onChallenge?: (use: ChallengeUse) => void;
+    clientIp: string;
+  },
 ): Promise<Report> {
   const parsed = parsePublicGitHubRepo(url);
   if (!parsed.ok) {
@@ -198,7 +254,8 @@ async function scanUrl(
   if (id === undefined) {
     throw new FetchError("That repository name is not accepted.");
   }
-  if (args.byok === undefined) {
+  const keyed = args.byok !== undefined || args.challengeKey !== undefined || args.fixKey !== undefined;
+  if (!keyed) {
     const existing = inflight.get(id);
     if (existing) {
       return existing;
@@ -208,7 +265,7 @@ async function scanUrl(
   if (activeScans >= limit) {
     throw new ScanBusy("Too many scans are already running. Try this repository again in a moment.");
   }
-  if (args.byok !== undefined) {
+  if (keyed) {
     const admission = currentGate(deps).allow(args.clientIp, (deps.now ?? Date.now)());
     if (admission === "address") {
       throw new ByokLimited();
@@ -224,15 +281,20 @@ async function scanUrl(
     id,
     deps,
     byok: args.byok,
+    challengeKey: args.challengeKey,
+    fixKey: args.fixKey,
+    challengeProvider: args.challengeProvider,
+    remediationTarget: args.remediationTarget,
     signal: args.signal,
     onGrok: args.onGrok,
+    onChallenge: args.onChallenge,
   }).finally(() => {
     activeScans -= 1;
-    if (args.byok === undefined) {
+    if (!keyed) {
       inflight.delete(id);
     }
   });
-  if (args.byok === undefined) {
+  if (!keyed) {
     inflight.set(id, pending);
   }
   return pending;
@@ -259,8 +321,13 @@ async function scanOne(input: ScanExecution): Promise<Report> {
       rulesDir: input.deps.rulesDir,
       trivyCacheDir: input.deps.trivyCacheDir,
       byok: input.byok,
+      challengeKey: input.challengeKey,
+      fixKey: input.fixKey,
+      challengeProvider: input.challengeProvider,
+      remediationTarget: input.remediationTarget,
       signal: input.signal,
       onGrok: input.onGrok,
+      onChallenge: input.onChallenge,
       fetchImpl: input.deps.fetchImpl,
     });
     if (report.id !== input.id) {
@@ -274,6 +341,8 @@ async function scanOne(input: ScanExecution): Promise<Report> {
       findings: report.findings.length,
       risk: report.risk.label,
       byok: input.byok !== undefined,
+      challenge: input.challengeKey !== undefined,
+      fix: input.fixKey !== undefined,
     });
     return report;
   } finally {
@@ -357,23 +426,31 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
   if (method === "POST" && pathname === "/api/scans") {
     if (queryCarriesSecret(url)) {
       dropHeader(req, BYOK_HEADER);
+      dropHeader(req, CHALLENGE_HEADER);
+      dropHeader(req, FIX_HEADER);
       sendJson(res, 400, { error: byokHeaderOnlyMessage() }, pathname);
       return;
     }
     const header = readByokHeader(dropHeader(req, BYOK_HEADER));
-    if (header.state === "invalid") {
+    const challengeHeader = readVisitorHeader(dropHeader(req, CHALLENGE_HEADER));
+    const fixHeader = readVisitorHeader(dropHeader(req, FIX_HEADER));
+    if (header.state === "invalid" || challengeHeader.state === "invalid" || fixHeader.state === "invalid") {
       sendJson(res, 400, { error: byokShapeMessage() }, pathname);
       return;
     }
     const lease = header.state === "present" ? header.lease : undefined;
+    const challengeLease = challengeHeader.state === "present" ? leaseKey(challengeHeader.key) : undefined;
+    const fixLease = fixHeader.state === "present" ? leaseKey(fixHeader.key) : undefined;
+    const leases = [lease, challengeLease, fixLease];
+    const keyed = leases.some((item) => item !== undefined);
     const controller = new AbortController();
     const onClose = () => {
       if (!res.writableFinished) {
         controller.abort();
-        lease?.release();
+        releaseLeases(leases);
       }
     };
-    if (lease) {
+    if (keyed) {
       res.on("close", onClose);
       if (res.closed) {
         onClose();
@@ -401,23 +478,44 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         sendJson(res, 400, { error: "Send JSON with a url field." }, pathname);
         return;
       }
-      if (lease && !byokRiskAccepted(payload)) {
+      if (keyed && !byokRiskAccepted(payload)) {
         sendJson(res, 400, { error: byokConfirmMessage() }, pathname);
         return;
       }
-      if (lease && (controller.signal.aborted || res.closed)) {
+      const extraModelMs = deps.byokRunTimeoutMs === undefined
+        ? (challengeLease ? CHALLENGE_CAPS.timeoutMs : 0) + (fixLease ? CHALLENGE_CAPS.timeoutMs : 0)
+        : 0;
+      const runTimeoutMs = (deps.byokRunTimeoutMs ?? BYOK_CAPS.runTimeoutMs) + extraModelMs;
+      if (keyed && (controller.signal.aborted || res.closed)) {
         onClose();
         if (!res.headersSent) {
-          sendJson(res, 408, { error: byokTimeoutMessage() }, pathname);
+          sendJson(res, 408, { error: byokTimeoutMessage(runTimeoutMs) }, pathname);
         }
         return;
       }
       let use: GrokUse | undefined;
+      let challengeUse: ChallengeUse | undefined;
+      if (challengeLease) {
+        const providerIssue = challengeProviderIssue(payload.challengeProvider);
+        if (providerIssue) {
+          sendJson(res, 400, { error: providerIssue }, pathname);
+          return;
+        }
+      }
+      const challengeProvider = challengeProviderFrom(payload.challengeProvider);
+      const remediationTarget = remediationTargetFrom(payload.remediationTarget);
       const scan = scanUrl(payload.url, deps, {
         byok: lease,
-        signal: lease ? controller.signal : undefined,
+        challengeKey: challengeLease,
+        fixKey: fixLease,
+        challengeProvider,
+        remediationTarget,
+        signal: keyed ? controller.signal : undefined,
         onGrok: (next) => {
           use = next;
+        },
+        onChallenge: (next) => {
+          challengeUse = next;
         },
         clientIp: clientIpFromRequest(
           req.socket.remoteAddress,
@@ -425,25 +523,33 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
           deps.trustRailwayProxy ?? trustsRailwayProxy(),
         ),
       });
-      const report = lease
-        ? await withRunCap(scan, deps.byokRunTimeoutMs ?? BYOK_CAPS.runTimeoutMs, () => controller.abort())
+      const report = keyed
+        ? await withRunCap(scan, runTimeoutMs, () => controller.abort())
         : await scan;
       if (controller.signal.aborted) {
-        throw new ByokRunCanceled();
+        throw new ByokRunCanceled(runTimeoutMs);
       }
-      const secret = lease?.read();
-      const clean = scrubReport(report, secret);
+      const secrets = liveSecrets(leases);
+      const clean = scrubReport(report, secrets);
       const note = noteForByokUse(use);
-      const responseBody = clean && note ? { ...clean, grokNote: note } : clean;
+      const challenge = challengeNote(challengeUse);
+      const responseBody = clean
+        ? {
+            ...clean,
+            ...(note ? { grokNote: note } : {}),
+            ...(challenge ? { challengeNote: challenge } : {}),
+          }
+        : clean;
       const encoded = responseBody ? JSON.stringify(responseBody) : "";
-      if (!clean || !responseBody || (secret !== undefined && (JSON.stringify(clean).includes(secret) || encoded.includes(secret)))) {
+      const leaked = secrets.some((secret) => JSON.stringify(clean).includes(secret) || encoded.includes(secret));
+      if (!clean || !responseBody || leaked) {
         sendJson(res, 500, { error: "The scan failed before a report could be saved." }, pathname);
         return;
       }
       deps.store.save(clean);
       send(res, 200, encoded, "application/json; charset=utf-8", pathname);
     } catch (error) {
-      const cleaned = scrubError(error, lease?.read());
+      const cleaned = scrubUnknown(error, liveSecrets(leases));
       if (cleaned instanceof ByokRunCanceled) {
         sendJson(res, 408, { error: cleaned.message }, pathname);
         return;
@@ -467,10 +573,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         sendJson(res, 500, { error: "The scan failed before a report could be saved." }, pathname);
       }
     } finally {
-      if (lease) {
+      if (keyed) {
         res.off("close", onClose);
       }
-      lease?.release();
+      releaseLeases(leases);
     }
     return;
   }

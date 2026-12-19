@@ -30,6 +30,21 @@ const SECRET_NAMES = new Set([
   "token",
   "key",
   "x-agentguard-xai-key",
+  "x-agentguard-challenge-key",
+  "x-agentguard-fix-key",
+  "challengekey",
+  "challenge_key",
+  "challenge-key",
+  "challengeapikey",
+  "fixkey",
+  "fix_key",
+  "fix-key",
+  "openai_api_key",
+  "openai-api-key",
+  "gemini_api_key",
+  "gemini-api-key",
+  "anthropic_api_key",
+  "anthropic-api-key",
 ]);
 
 export type KeyLease = {
@@ -43,8 +58,8 @@ export type GrokUse =
   | { mode: "byok"; outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" };
 
 export class ByokRunCanceled extends Error {
-  constructor() {
-    super(byokTimeoutMessage());
+  constructor(timeoutMs: number = BYOK_CAPS.runTimeoutMs) {
+    super(byokTimeoutMessage(timeoutMs));
     this.name = "ByokRunCanceled";
   }
 }
@@ -72,18 +87,18 @@ export function byokCapSentence(caps: ByokCaps = BYOK_CAPS): string {
 
 export function byokCopy(caps: ByokCaps = BYOK_CAPS): { how: string; scope: string; wipe: string } {
   return {
-    how: "Paste an xAI API key from the xAI console when you want Grok to write this scan. The field is optional. Leave it blank and the scan uses the server key when one is set, or the built-in explanation.",
-    scope: "The key lasts for this run only. The server uses it for this scan's Grok explanations and fix prompts. The next scan does not receive it.",
+    how: "Paste an xAI API key from the xAI console when you want Grok to write this scan. The field is optional. Leave it blank and the scan uses the server key when one is set, or the built-in explanation. A challenge key and a fix key are also optional, and they use the same acknowledgement.",
+    scope: "Each key lasts for this run only. The server uses the xAI key for this scan's Grok explanations, the challenge key for the false-positive review, and the fix key for candidate patches. The next scan does not receive them.",
     wipe: `The server holds the key in memory for this run and drops that reference in a finally block when the run finishes, fails, or hits a cap. Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. This browser does not put it in localStorage, sessionStorage, or cookies, and the field is cleared when the request is sent. ${byokCapSentence(caps)}`,
   };
 }
 
 export function byokShapeMessage(): string {
-  return "That xAI key is not a usable shape. Leave the field blank to scan without one.";
+  return "That API key is not a usable shape. Leave the field blank to scan without one.";
 }
 
 export function byokHeaderOnlyMessage(): string {
-  return "Send the xAI key in the X-AgentGuard-XAI-Key header. The URL and the JSON body are refused.";
+  return "Send API keys in the X-AgentGuard-XAI-Key, X-AgentGuard-Challenge-Key, or X-AgentGuard-Fix-Key header. The URL and the JSON body are refused.";
 }
 
 export function byokConfirmMessage(): string {
@@ -129,8 +144,9 @@ export function byokTableMessage(): string {
   return "Bring-your-own-key scans are at capacity. Scan without a key, or try again later.";
 }
 
-export function byokTimeoutMessage(caps: ByokCaps = BYOK_CAPS): string {
-  const seconds = Math.round(caps.runTimeoutMs / 1000);
+export function byokTimeoutMessage(capsOrMs: ByokCaps | number = BYOK_CAPS): string {
+  const timeoutMs = typeof capsOrMs === "number" ? capsOrMs : capsOrMs.runTimeoutMs;
+  const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
   return `This scan hit the ${String(seconds)} second limit. No report was saved, and the key was dropped.`;
 }
 
@@ -178,8 +194,8 @@ export function parseXaiKey(raw: string): { ok: true; key: XaiApiKey } | { ok: f
   return { ok: true, key: value as XaiApiKey };
 }
 
-export function leaseKey(key: XaiApiKey): KeyLease {
-  let current: XaiApiKey | undefined = key;
+export function leaseKey(key: string): KeyLease {
+  let current: XaiApiKey | undefined = key as XaiApiKey;
   return {
     read() {
       return current;
