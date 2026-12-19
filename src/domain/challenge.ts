@@ -3,6 +3,8 @@ import { isRecord, readNumber, readString } from "../boundary/json.ts";
 import { redactText } from "../boundary/redact.ts";
 import { readChallengeEvidence } from "../boundary/challenge-evidence.ts";
 import { scrubText } from "./byok.ts";
+import { grokCliEnabled } from "./deployment.ts";
+import { createGrokCli, jsonFromGrokCliText, type GrokCliClient } from "./grok-cli.ts";
 import {
   challengeCappedNote,
   challengeLimitedNote,
@@ -79,6 +81,7 @@ export type CandidatePatch = {
 
 export type ChallengeUse =
   | { mode: "skipped" }
+  | { mode: "cli"; provider: "xai"; model: string; outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" }
   | { mode: "byok"; provider: ChallengeProvider; model: string; outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" };
 
 export type FixUse =
@@ -289,13 +292,16 @@ function stripFence(text: string): string {
   return text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
 }
 
-export function verdictsFromModel(text: string, ids: readonly string[], model: string): Map<string, ChallengeVerdict> {
+export function verdictsFromModel(text: string, ids: readonly string[], model: string, tolerant = false): Map<string, ChallengeVerdict> {
   const byId = new Map<string, ChallengeVerdict>();
   let parsed: unknown;
   try {
     parsed = JSON.parse(stripFence(text)) as unknown;
   } catch {
-    return byId;
+    parsed = tolerant ? jsonFromGrokCliText(text) : undefined;
+    if (parsed === undefined) {
+      return byId;
+    }
   }
   const known = new Set(ids);
   const rows = isRecord(parsed) && Array.isArray(parsed.verdicts) ? parsed.verdicts : Array.isArray(parsed) ? parsed : [];
@@ -604,6 +610,9 @@ export type ChallengeOptions = {
   maxCalls?: number;
   signal?: AbortSignal;
   repoDir?: string;
+  grokCli?: GrokCliClient;
+  env?: NodeJS.ProcessEnv;
+  allowGrokCli?: boolean;
 };
 
 export async function challengeFindings(
@@ -614,6 +623,22 @@ export async function challengeFindings(
   const provider = options.provider ?? "openai";
   const model = options.model && options.model.trim().length > 0 ? options.model.trim() : CHALLENGE_MODELS[provider];
   const secret = options.apiKey?.trim();
+  const env = options.env ?? process.env;
+  const cliAllowed = !secret
+    && options.allowGrokCli !== false
+    && grokCliEnabled(env)
+    && env.AGENTGUARD_DISABLE_GROK !== "1"
+    && (provider === "xai" || options.provider === undefined);
+  if (!secret && !cliAllowed) {
+    return { findings, use: { mode: "skipped" } };
+  }
+  if (!secret && cliAllowed) {
+    const requested = options.model?.trim();
+    const cliModel = options.provider === "xai" && requested && requested.length > 0
+      ? requested
+      : CHALLENGE_MODELS.xai;
+    return challengeFindingsWithCli(findings, options, cliModel);
+  }
   if (!secret) {
     return { findings, use: { mode: "skipped" } };
   }
@@ -685,6 +710,64 @@ export async function challengeFindings(
         ? "capped"
         : "ok";
   return { findings: next, use: { mode: "byok", provider, model, outcome } };
+}
+
+async function challengeFindingsWithCli(
+  findings: Finding[],
+  options: ChallengeOptions,
+  model: string,
+): Promise<{ findings: Finding[]; use: ChallengeUse }> {
+  const env = options.env ?? process.env;
+  const maxFindings = options.maxFindings ?? CHALLENGE_CAPS.maxFindings;
+  const timeoutMs = options.timeoutMs ?? CHALLENGE_CAPS.timeoutMs;
+  const maxCalls = options.maxCalls ?? CHALLENGE_CAPS.maxCalls;
+  const selected = selectChallengeFindings(findings, maxFindings);
+  const fallback = uncertainVerdict(model, "The challenge model did not return a usable verdict.");
+  const capped = uncertainVerdict(model, "This finding was past the challenge cap and was not reviewed.");
+  if (selected.length === 0 || maxCalls < 1) {
+    return {
+      findings: findings.map((finding) => ({
+        ...finding,
+        challenge: uncertainVerdict(model, "The challenge pass did not review this finding."),
+      })),
+      use: { mode: "cli", provider: "xai", model, outcome: selected.length === 0 ? "ok" : "capped" },
+    };
+  }
+  const token = fenceToken();
+  const inputs: ChallengeInput[] = selected.map((finding) => ({
+    id: finding.id,
+    title: finding.title,
+    message: finding.message,
+    path: finding.path,
+    startLine: finding.startLine,
+    endLine: finding.endLine,
+    severity: finding.severity,
+    rules: finding.rules,
+    snippet: options.repoDir ? contextForFinding(options.repoDir, finding) : finding.snippet,
+  }));
+  const prompt = [
+    challengeSystemPrompt(token),
+    "Return ONLY a single strict JSON object with no markdown fences.",
+    challengeUserContent(inputs, token),
+  ].join(" ");
+  const client = options.grokCli ?? createGrokCli(env);
+  const completed = await client.complete(prompt, timeoutMs, options.signal);
+  const verdicts = completed.ok
+    ? verdictsFromModel(completed.text, inputs.map((input) => input.id), model, true)
+    : new Map<string, ChallengeVerdict>();
+  const selectedIds = new Set(selected.map((finding) => finding.id));
+  const next = findings.map((finding) => {
+    if (!selectedIds.has(finding.id)) {
+      return { ...finding, challenge: capped };
+    }
+    return { ...finding, challenge: verdicts.get(finding.id) ?? fallback };
+  });
+  const outcome = !completed.ok || verdicts.size === 0
+    ? "unavailable"
+    : findings.length > selected.length
+      ? "capped"
+      : "ok";
+  return { findings: next, use: { mode: "cli", provider: "xai", model, outcome } };
 }
 
 export type FixOptions = {
@@ -771,7 +854,7 @@ export async function generateCandidatePatches(
 }
 
 export function challengeNote(use: ChallengeUse | undefined): string | undefined {
-  if (use?.mode !== "byok" || use.outcome === "ok") {
+  if ((use?.mode !== "byok" && use?.mode !== "cli") || use.outcome === "ok") {
     return undefined;
   }
   if (use.outcome === "rejected") {

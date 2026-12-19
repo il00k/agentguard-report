@@ -692,23 +692,79 @@ test("self-hosted health exposes configurable model defaults", { timeout: 30_000
     AGENTGUARD_FIX_MODEL: "future-fix-model",
   }, async (port) => {
     const health = await waitForHealth(port);
-    const body = (await health.json()) as { selfHosted?: boolean; models?: { challengeModel?: string; fixModel?: string } };
+    const body = (await health.json()) as {
+      selfHosted?: boolean;
+      models?: { challengeModel?: string; fixModel?: string };
+      grokCli?: { enabled?: boolean; available?: boolean; authenticated?: boolean };
+    };
     assert.equal(body.selfHosted, true);
     assert.equal(body.models?.challengeModel, "future-challenge-model");
     assert.equal(body.models?.fixModel, "future-fix-model");
+    assert.equal(body.grokCli?.enabled, false);
+    assert.equal(JSON.stringify(body.grokCli).includes("/"), false);
   });
   fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("hosted health ignores AGENTGUARD_GROK_CLI and Railway blocks the local CLI", { timeout: 30_000 }, async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-grok-cli-hosted-"));
+  await withServer({
+    AGENTGUARD_DATA: dataDir,
+    AGENTGUARD_GROK_CLI: "1",
+    RAILWAY_ENVIRONMENT: "production",
+    AGENTGUARD_SELF_HOSTED: "1",
+  }, async (port) => {
+    const health = await waitForHealth(port);
+    const body = (await health.json()) as { selfHosted?: boolean; grokCli?: { enabled?: boolean } };
+    assert.equal(body.grokCli?.enabled, false);
+    assert.equal(JSON.stringify(body).includes("auth.json"), false);
+    assert.equal(JSON.stringify(body).includes("/home/"), false);
+  });
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("self-hosted health reports Grok CLI readiness without paths", { timeout: 30_000 }, async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-grok-cli-local-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-grok-cli-auth-"));
+  fs.mkdirSync(path.join(home, ".grok"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".grok", "auth.json"), "present\n");
+  await withServer({
+    AGENTGUARD_DATA: dataDir,
+    AGENTGUARD_SELF_HOSTED: "1",
+    AGENTGUARD_GROK_CLI: "1",
+    HOME: home,
+  }, async (port) => {
+    const health = await waitForHealth(port);
+    const body = (await health.json()) as {
+      selfHosted?: boolean;
+      grokCli?: { enabled?: boolean; available?: boolean; authenticated?: boolean };
+    };
+    assert.equal(body.selfHosted, true);
+    assert.equal(body.grokCli?.enabled, true);
+    assert.equal(body.grokCli?.authenticated, true);
+    assert.equal(typeof body.grokCli?.available, "boolean");
+    assert.equal(JSON.stringify(body).includes(home), false);
+    assert.equal(JSON.stringify(body).includes("auth.json"), false);
+  });
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
 });
 
 test("health reports hosted Auto defaults and a seeded synthetic sample", { timeout: 30_000 }, async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-demo-boot-"));
   await withServer({ AGENTGUARD_DATA: dataDir }, async (port) => {
     const health = await waitForHealth(port);
-    const body = (await health.json()) as { demoEnabled?: boolean; selfHosted?: boolean; models?: { grok?: string; challengeProvider?: string } };
+    const body = (await health.json()) as {
+      demoEnabled?: boolean;
+      selfHosted?: boolean;
+      models?: { grok?: string; challengeProvider?: string };
+      grokCli?: { enabled?: boolean; available?: boolean; authenticated?: boolean };
+    };
     assert.equal(body.demoEnabled, true);
     assert.equal(body.selfHosted, false);
     assert.equal(body.models?.grok, "grok-4-fast");
     assert.equal(body.models?.challengeProvider, "xai");
+    assert.deepEqual(body.grokCli, { enabled: false });
     const sample = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${SAMPLE_REPORT_ID}`);
     assert.equal(sample.status, 200);
     assert.equal(fs.existsSync(path.join(dataDir, "reports.db")), false);

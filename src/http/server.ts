@@ -50,6 +50,7 @@ import { FetchError, fetchPublicRepo } from "../scan/fetch-repo.ts";
 import { scanDirectory } from "../scan/pipeline.ts";
 import { parseReport, type ReportStore } from "../store/reports.ts";
 import { deploymentModels, modelOverride, selfHosted, type DeploymentModels } from "../domain/deployment.ts";
+import { grokCliHealth, type GrokCliClient } from "../domain/grok-cli.ts";
 import { challengeModelFor } from "../domain/challenge.ts";
 
 export class ScanBusy extends Error {
@@ -95,6 +96,7 @@ export type AppDeps = {
   demoEnabled?: boolean;
   selfHosted?: boolean;
   models?: DeploymentModels;
+  grokCli?: GrokCliClient;
 };
 
 export const SESSION_COOKIE = "agentguard_session";
@@ -557,6 +559,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       demoEnabled: demoEnabled(deps),
       selfHosted: !hostedMode(deps),
       models: modelsFor(deps),
+      grokCli: hostedMode(deps)
+        ? { enabled: false }
+        : grokCliHealth(process.env, deps.grokCli ?? undefined),
     }, pathname);
     return;
   }

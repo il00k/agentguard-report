@@ -21,4 +21,4 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck
-          shellcheck scripts/install-engines.sh
+          shellcheck scripts/install-engines.sh scripts/install-grok-cli.sh

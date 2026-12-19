@@ -162,7 +162,9 @@ export async function scanDirectory(input: {
     const challengeSecret = input.challengeKey?.read();
     const challenged = await challengeFindings(findings, input.fetchImpl ?? fetch, {
       apiKey: challengeSecret,
-      provider: challengeProviderFrom(input.challengeProvider),
+      provider: input.challengeProvider === undefined && challengeSecret === undefined
+        ? undefined
+        : challengeProviderFrom(input.challengeProvider),
       model: input.challengeModel,
       timeoutMs: CHALLENGE_CAPS.timeoutMs,
       maxFindings: CHALLENGE_CAPS.maxFindings,
@@ -195,7 +197,7 @@ export async function scanDirectory(input: {
       findings,
       omittedFindings: normalized.omittedFindings,
     };
-    if (challenged.use.mode === "byok") {
+    if (challenged.use.mode === "byok" || challenged.use.mode === "cli") {
       report.challenge = {
         provider: challenged.use.provider,
         model: challenged.use.model,

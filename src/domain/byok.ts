@@ -55,6 +55,7 @@ export type KeyLease = {
 export type GrokUse =
   | { mode: "fallback" }
   | { mode: "server" }
+  | { mode: "cli" }
   | { mode: "byok"; outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" };
 
 export class ByokRunCanceled extends Error {
