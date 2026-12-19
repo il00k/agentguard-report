@@ -98,7 +98,13 @@ function requestPath(req: http.IncomingMessage): string {
   }
 }
 
-const inflight = new Map<string, Promise<Report>>();
+type InflightScan = {
+  promise: Promise<Report>;
+  waiters: number;
+  controller: AbortController;
+};
+
+const inflight = new Map<string, InflightScan>();
 let activeScans = 0;
 let rateGate = createByokRateGate();
 
@@ -285,7 +291,25 @@ async function scanUrl(
   if (args.byok === undefined) {
     const existing = inflight.get(id);
     if (existing) {
-      return existing;
+      existing.waiters += 1;
+      let left = false;
+      const leave = (): void => {
+        if (left) {
+          return;
+        }
+        left = true;
+        existing.waiters -= 1;
+        if (existing.waiters <= 0) {
+          existing.controller.abort();
+        }
+      };
+      args.signal?.addEventListener("abort", leave, { once: true });
+      try {
+        return await existing.promise;
+      } finally {
+        args.signal?.removeEventListener("abort", leave);
+        leave();
+      }
     }
   }
   const limit = deps.maxConcurrentScans ?? DEFAULT_SCAN_LIMIT;
@@ -303,12 +327,13 @@ async function scanUrl(
   }
   activeScans += 1;
   const run = deps.executeScan ?? scanOne;
+  const shared = args.byok === undefined ? new AbortController() : undefined;
   const pending = run({
     repo: parsed.repo,
     id,
     deps,
     byok: args.byok,
-    signal: args.signal,
+    signal: shared?.signal ?? args.signal,
     onGrok: args.onGrok,
   }).finally(() => {
     activeScans -= 1;
@@ -316,8 +341,27 @@ async function scanUrl(
       inflight.delete(id);
     }
   });
-  if (args.byok === undefined) {
-    inflight.set(id, pending);
+  if (args.byok === undefined && shared) {
+    const entry: InflightScan = { promise: pending, waiters: 1, controller: shared };
+    inflight.set(id, entry);
+    let left = false;
+    const leave = (): void => {
+      if (left) {
+        return;
+      }
+      left = true;
+      entry.waiters -= 1;
+      if (entry.waiters <= 0) {
+        entry.controller.abort();
+      }
+    };
+    args.signal?.addEventListener("abort", leave, { once: true });
+    try {
+      return await pending;
+    } finally {
+      args.signal?.removeEventListener("abort", leave);
+      leave();
+    }
   }
   return pending;
 }
@@ -474,17 +518,17 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     }
     const lease = header.state === "present" ? header.lease : undefined;
     const controller = new AbortController();
+    let clientGone = false;
     const onClose = () => {
       if (!res.writableFinished) {
+        clientGone = true;
         controller.abort();
         lease?.release();
       }
     };
-    if (lease) {
-      res.on("close", onClose);
-      if (res.closed) {
-        onClose();
-      }
+    res.on("close", onClose);
+    if (res.closed) {
+      onClose();
     }
     try {
       let body = await readBody(req, 4_096);
@@ -522,7 +566,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       let use: GrokUse | undefined;
       const scan = scanUrl(payload.url, deps, {
         byok: lease,
-        signal: lease ? controller.signal : undefined,
+        signal: controller.signal,
         onGrok: (next) => {
           use = next;
         },
@@ -547,7 +591,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         sendJson(res, 500, { error: "The scan failed before a report could be saved." }, pathname);
         return;
       }
-      if (req.aborted || res.closed) {
+      if (clientGone || controller.signal.aborted) {
         return;
       }
       const previous = sessionToken(req);
@@ -583,9 +627,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         sendJson(res, 500, { error: "The scan failed before a report could be saved." }, pathname);
       }
     } finally {
-      if (lease) {
-        res.off("close", onClose);
-      }
+      res.off("close", onClose);
       lease?.release();
     }
     return;
@@ -631,6 +673,9 @@ export function createApp(deps: AppDeps): http.Server {
 }
 
 export function resetInflight(): void {
+  for (const entry of inflight.values()) {
+    entry.controller.abort();
+  }
   inflight.clear();
   activeScans = 0;
   rateGate = createByokRateGate();

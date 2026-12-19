@@ -672,7 +672,7 @@ test("a timed-out visitor scan frees its concurrency slot", async () => {
     timeoutMs: 40,
     maxConcurrentScans: 1,
     execute: async (execution) => {
-      if (execution.signal === undefined) {
+      if (execution.byok === undefined) {
         return sampleReport();
       }
       const result = await runIsolated({

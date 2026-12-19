@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import type { Server } from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -515,6 +516,71 @@ test("POST /api/scans refuses a non-JSON content type", async () => {
     headers: { cookie: `${SESSION_COOKIE}=${saved.tokenHex}` },
   });
   assert.equal(stillThere.status, 200);
+  await closeServer(server);
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a disconnected scan does not save a session or keep the scan slot", { timeout: 10_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-gone-"));
+  const store = openStore();
+  const report = userReport();
+  let release: (() => void) | undefined;
+  let started = 0;
+  const server = createApp({
+    store,
+    rulesDir: dir,
+    trivyCacheDir: dir,
+    webDir: path.join(root, "web"),
+    maxConcurrentScans: 1,
+    executeScan: () => {
+      started += 1;
+      if (started > 1) {
+        return Promise.resolve(report);
+      }
+      return new Promise((resolve) => {
+        release = () => resolve(report);
+      });
+    },
+  });
+  const port = await listen(server);
+  const body = JSON.stringify({ url: "https://github.com/octocat/hello-world" });
+  await new Promise<void>((resolve, reject) => {
+    const request = http.request({
+      host: "127.0.0.1",
+      port,
+      path: "/api/scans",
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body),
+      },
+    });
+    request.on("error", () => resolve());
+    request.on("close", () => resolve());
+    request.end(body);
+    const timer = setTimeout(() => reject(new Error("scan did not start")), 2_000);
+    const wait = setInterval(() => {
+      if (started === 1) {
+        clearInterval(wait);
+        clearTimeout(timer);
+        request.destroy();
+      }
+    }, 10);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release?.();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const hidden = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${report.id}`);
+  assert.equal(hidden.status, 404);
+  const retry = await fetch(`http://127.0.0.1:${String(port)}/api/scans`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+  assert.equal(retry.status, 200);
+  const cookie = cookieHeader(retry);
+  assert.ok(cookie);
   await closeServer(server);
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });
