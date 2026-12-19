@@ -551,6 +551,6 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
     transform: rotate(135deg);
   }
 }
-@media (max-width: 900px) and (min-width: 721px) {
+@media (max-width: 900px) and (not (max-width: 720px)) {
   .controls { grid-template-columns: 1fr 1fr; }
 }
