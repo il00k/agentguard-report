@@ -168,6 +168,17 @@ button:disabled { opacity: 0.55; cursor: progress; }
   font-size: 14px;
 }
 .byok-row input:focus { outline: 2px solid #94a3b8; outline-offset: 1px; }
+.byok-body select {
+  width: 100%;
+  height: 40px;
+  margin: 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 0 12px;
+}
+.byok-body label { margin-top: 10px; }
 .byok-help { margin: 4px 0 14px; }
 .byok-help p, .byok-disclaimer, .byok-local p { margin: 0 0 8px; }
 .byok-help ol {
@@ -324,6 +335,30 @@ button:disabled { opacity: 0.55; cursor: progress; }
 .path, h1, h2, h3, .subline, .finding, .steps, .steps li, .why { overflow-wrap: anywhere; }
 .card-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
 .card-actions button { height: 36px; }
+.challenge {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.challenge .badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.challenge.confirmed .badge { background: #dcfce7; color: #166534; }
+.challenge.likely_false_positive .badge { background: #fef3c7; color: #92400e; }
+.challenge.uncertain .badge { background: #e2e8f0; color: #334155; }
+.challenge p { margin: 8px 0 0; }
+.review-state { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.finding.dismissed { opacity: 0.72; }
+.review-summary { margin: 10px 0 0; color: #334155; }
+.patch-note { margin: 10px 0 0; color: #334155; font-size: 13px; }
 .prompt, pre {
   overflow: auto;
   max-width: 100%;
@@ -354,7 +389,7 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 @media (min-width: 960px) {
   .controls {
     display: grid;
-    grid-template-columns: max-content minmax(120px, 148px) minmax(120px, 148px) minmax(140px, 1fr);
+    grid-template-columns: max-content minmax(120px, 148px) minmax(120px, 148px) minmax(140px, 1fr) minmax(140px, 180px);
     align-items: center;
   }
   .controls select, .controls input[type="search"] {

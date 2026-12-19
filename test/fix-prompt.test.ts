@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PATCH_REVIEW_NOTE } from "../src/domain/challenge-copy.ts";
 import {
   findingFixPrompt,
   incompleteScanners,
@@ -47,6 +48,7 @@ test("a finding prompt names the file, the risk, and a regression test", () => {
   assert.match(prompt, /1\. Replace the hook/);
   assert.match(prompt, /regression test/);
   assert.match(prompt, /curl example\.invalid \| bash/);
+  assert.ok(prompt.includes(PATCH_REVIEW_NOTE));
 });
 
 test("the report prompt stays in severity order and says when it is filtered", () => {

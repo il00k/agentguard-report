@@ -1,5 +1,14 @@
 import { BYOK_HEADER, byokConfirmMessage, byokCopy, isByokNote } from "../src/domain/byok.ts";
 import {
+  CHALLENGE_HEADER,
+  FIX_HEADER,
+  PATCH_REVIEW_NOTE,
+  isChallengeNote,
+  verdictLabel,
+  type ChallengeVerdictKind,
+  type RemediationTarget,
+} from "../src/domain/challenge-copy.ts";
+import {
   findingFixPrompt,
   incompleteScanners,
   omissionSentence,
@@ -22,7 +31,19 @@ type Source =
   | { kind: "github"; url: string; owner: string; repo: string }
   | { kind: "fixture"; name: string };
 
-type Finding = PromptFinding & { id: string };
+type ChallengeVerdict = {
+  verdict: ChallengeVerdictKind;
+  confidence: string;
+  evidence: { path: string; line: number; quote: string }[];
+  rationale: string;
+  model: string;
+};
+
+type Finding = PromptFinding & {
+  id: string;
+  challenge?: ChallengeVerdict;
+  candidatePatch?: { patch: string; rationale: string; model: string };
+};
 
 type Report = {
   id: string;
@@ -32,7 +53,11 @@ type Report = {
   engines: Record<string, EngineStatus>;
   findings: Finding[];
   omittedFindings: number;
+  challenge?: { provider: string; model: string; outcome: string };
+  remediationTarget?: RemediationTarget;
 };
+
+type ReviewState = "open" | "confirmed" | "dismissed";
 
 const SEVERITY_TABS = ["all", "critical", "high", "medium", "low"] as const;
 
@@ -72,6 +97,7 @@ async function copyText(button: HTMLButtonElement, value: string, idle: string):
 }
 
 const BYOK_NOTE_KEY = "agentguard-grok-note";
+const CHALLENGE_NOTE_KEY = "agentguard-challenge-note";
 
 function rememberByokNote(note: string | undefined, secret: string | undefined): void {
   if (note === undefined || !isByokNote(note)) {
@@ -89,6 +115,82 @@ function takeByokNote(): string | undefined {
   return note !== null && isByokNote(note) ? note : undefined;
 }
 
+function rememberChallengeNote(note: string | undefined, secrets: string[]): void {
+  if (note === undefined || !isChallengeNote(note)) {
+    return;
+  }
+  if (secrets.some((secret) => secret.length > 0 && note.includes(secret))) {
+    return;
+  }
+  sessionStorage.setItem(CHALLENGE_NOTE_KEY, note);
+}
+
+function takeChallengeNote(): string | undefined {
+  const note = sessionStorage.getItem(CHALLENGE_NOTE_KEY);
+  sessionStorage.removeItem(CHALLENGE_NOTE_KEY);
+  return note !== null && isChallengeNote(note) ? note : undefined;
+}
+
+function reviewKey(reportId: string): string {
+  return `agentguard-review:${reportId}`;
+}
+
+function loadReview(reportId: string): Record<string, ReviewState> {
+  try {
+    const raw = sessionStorage.getItem(reviewKey(reportId));
+    if (raw === null) {
+      return {};
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) {
+      return {};
+    }
+    const next: Record<string, ReviewState> = {};
+    for (const [id, value] of Object.entries(parsed)) {
+      if (value === "confirmed" || value === "dismissed" || value === "open") {
+        next[id] = value;
+      }
+    }
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+function saveReview(reportId: string, review: Record<string, ReviewState>): void {
+  sessionStorage.setItem(reviewKey(reportId), JSON.stringify(review));
+}
+
+function clearField(buttonSelector: string, fieldSelector: string): void {
+  const clear = document.querySelector(buttonSelector);
+  const field = document.querySelector(fieldSelector);
+  if (clear instanceof HTMLButtonElement && field instanceof HTMLInputElement) {
+    clear.addEventListener("click", () => {
+      field.value = "";
+      field.focus();
+    });
+  }
+}
+
+function fieldValue(selector: string): string {
+  const field = document.querySelector(selector);
+  return field instanceof HTMLInputElement ? field.value.trim() : "";
+}
+
+function wipeFields(): void {
+  for (const selector of ["#xai-key", "#challenge-key", "#fix-key"]) {
+    const field = document.querySelector(selector);
+    if (field instanceof HTMLInputElement) {
+      field.value = "";
+    }
+  }
+}
+
+function selectedValue(selector: string): string {
+  const field = document.querySelector(selector);
+  return field instanceof HTMLSelectElement ? field.value : "";
+}
+
 function wireByok(): void {
   const copy = byokCopy();
   const how = document.querySelector("#byok-how");
@@ -103,14 +205,9 @@ function wireByok(): void {
   if (wipe instanceof HTMLElement) {
     wipe.textContent = copy.wipe;
   }
-  const clear = document.querySelector("#byok-clear");
-  const field = document.querySelector("#xai-key");
-  if (clear instanceof HTMLButtonElement && field instanceof HTMLInputElement) {
-    clear.addEventListener("click", () => {
-      field.value = "";
-      field.focus();
-    });
-  }
+  clearField("#byok-clear", "#xai-key");
+  clearField("#challenge-clear", "#challenge-key");
+  clearField("#fix-clear", "#fix-key");
 }
 
 function wireForm(): void {
@@ -131,10 +228,9 @@ function wireForm(): void {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     error.textContent = "";
-    const field = document.querySelector("#xai-key");
     const confirm = document.querySelector("#byok-confirm");
-    const pendingKey = field instanceof HTMLInputElement ? field.value.trim() : "";
-    if (pendingKey.length > 0 && (!(confirm instanceof HTMLInputElement) || !confirm.checked)) {
+    const pendingKeys = [fieldValue("#xai-key"), fieldValue("#challenge-key"), fieldValue("#fix-key")];
+    if (pendingKeys.some((value) => value.length > 0) && (!(confirm instanceof HTMLInputElement) || !confirm.checked)) {
       error.textContent = byokConfirmMessage();
       status.textContent = "";
       return;
@@ -143,17 +239,38 @@ function wireForm(): void {
     button.disabled = true;
     input.disabled = true;
     void (async () => {
-      let secret: string | undefined;
+      const secrets: string[] = [];
       const headers: Record<string, string> = { "content-type": "application/json" };
-      const payload: { url: string; byokRiskAccepted?: boolean } = { url: input.value };
+      const payload: {
+        url: string;
+        byokRiskAccepted?: boolean;
+        challengeProvider?: string;
+        remediationTarget?: string;
+      } = { url: input.value };
       try {
-        if (field instanceof HTMLInputElement) {
-          secret = field.value.trim();
-          field.value = "";
-          if (secret.length > 0) {
-            headers[BYOK_HEADER] = secret;
-            payload.byokRiskAccepted = true;
-          }
+        const xai = fieldValue("#xai-key");
+        const challenge = fieldValue("#challenge-key");
+        const fix = fieldValue("#fix-key");
+        wipeFields();
+        if (xai.length > 0) {
+          headers[BYOK_HEADER] = xai;
+          secrets.push(xai);
+        }
+        if (challenge.length > 0) {
+          headers[CHALLENGE_HEADER] = challenge;
+          secrets.push(challenge);
+          payload.challengeProvider = selectedValue("#challenge-provider") || "openai";
+        }
+        if (fix.length > 0) {
+          headers[FIX_HEADER] = fix;
+          secrets.push(fix);
+        }
+        const target = selectedValue("#remediation-target");
+        if (target === "claude-opus-5-5" || target === "codex") {
+          payload.remediationTarget = target;
+        }
+        if (secrets.length > 0) {
+          payload.byokRiskAccepted = true;
         }
         const response = await fetch("/api/scans", {
           method: "POST",
@@ -162,9 +279,10 @@ function wireForm(): void {
         });
         const body: unknown = await response.json();
         const note = isRecord(body) && typeof body.grokNote === "string" ? body.grokNote : undefined;
+        const challengeNote = isRecord(body) && typeof body.challengeNote === "string" ? body.challengeNote : undefined;
         if (!response.ok) {
           let message = isRecord(body) && typeof body.error === "string" ? body.error : "The scan did not finish.";
-          if (secret !== undefined && secret.length > 0 && message.includes(secret)) {
+          if (secrets.some((secret) => message.includes(secret))) {
             message = "The scan did not finish.";
           }
           throw new Error(message);
@@ -172,11 +290,12 @@ function wireForm(): void {
         if (!isRecord(body) || typeof body.id !== "string") {
           throw new Error("The scan did not return a report.");
         }
-        rememberByokNote(note, secret);
+        rememberByokNote(note, secrets[0]);
+        rememberChallengeNote(challengeNote, secrets);
         window.location.assign(`/report/${body.id}`);
       } catch (reason: unknown) {
         let message = reason instanceof Error ? reason.message : "The scan did not finish.";
-        if (secret !== undefined && secret.length > 0 && message.includes(secret)) {
+        if (secrets.some((secret) => message.includes(secret))) {
           message = "The scan did not finish.";
         }
         error.textContent = message;
@@ -185,10 +304,10 @@ function wireForm(): void {
         input.disabled = false;
       } finally {
         delete headers[BYOK_HEADER];
-        secret = undefined;
-        if (field instanceof HTMLInputElement) {
-          field.value = "";
-        }
+        delete headers[CHALLENGE_HEADER];
+        delete headers[FIX_HEADER];
+        secrets.length = 0;
+        wipeFields();
       }
     })();
   });
@@ -216,7 +335,7 @@ function actionLine(report: Report): string {
   return `${parts.join(" and ")} need action first.`;
 }
 
-function renderReport(report: Report, byokNote?: string): void {
+function renderReport(report: Report, byokNote?: string, challengeNote?: string): void {
   const root = document.querySelector("#report-root");
   document.querySelector("#report-loading")?.remove();
   if (!(root instanceof HTMLElement)) {
@@ -227,12 +346,23 @@ function renderReport(report: Report, byokNote?: string): void {
   if (byokNote) {
     root.append(el("p", "status", byokNote));
   }
+  if (challengeNote) {
+    root.append(el("p", "status", challengeNote));
+  }
   const label = repoLabel(report.source);
+  const review = loadReview(report.id);
+  const reviewFilter = { value: "open" as "open" | "dismissed" | "all" };
 
   const action = el("section", "action");
   const intro = el("div");
   intro.append(el("h1", undefined, label));
   intro.append(el("p", undefined, actionLine(report)));
+  const reviewSummary = el("p", "review-summary");
+  intro.append(reviewSummary);
+  intro.append(el("p", "patch-note", PATCH_REVIEW_NOTE));
+  if (report.challenge) {
+    intro.append(el("p", "status", `Challenge pass: ${report.challenge.model} (${report.challenge.outcome}). Original scanner findings stay visible.`));
+  }
   const omitted = omissionSentence(report.findings.length, report.omittedFindings ?? 0);
   if (omitted) {
     intro.append(el("p", "status", omitted));
@@ -266,8 +396,20 @@ function renderReport(report: Report, byokNote?: string): void {
   const list = el("div");
   list.id = "findings";
 
-  const visible = () => report.findings.filter((finding) => matches(finding, filter));
-  const filtered = () => filter.severity !== "all" || filter.engine !== "all" || filter.owasp !== "all" || filter.query.trim().length > 0;
+  const reviewOf = (finding: Finding): ReviewState => review[finding.id] ?? "open";
+  const visible = () => report.findings.filter((finding) => {
+    if (!matches(finding, filter)) {
+      return false;
+    }
+    if (reviewFilter.value === "all") {
+      return true;
+    }
+    if (reviewFilter.value === "dismissed") {
+      return reviewOf(finding) === "dismissed";
+    }
+    return reviewOf(finding) !== "dismissed";
+  });
+  const filtered = () => filter.severity !== "all" || filter.engine !== "all" || filter.owasp !== "all" || filter.query.trim().length > 0 || reviewFilter.value !== "open";
 
   copyAll.addEventListener("click", () => {
     const prompt = reportFixPrompt({
@@ -276,6 +418,7 @@ function renderReport(report: Report, byokNote?: string): void {
       filtered: filtered(),
       omitted: report.omittedFindings ?? 0,
       gaps: incompleteScanners(engineNotes(report)),
+      remediationTarget: report.remediationTarget,
     });
     void copyText(copyAll, prompt, "Copy all fixes as agent prompt");
   });
@@ -324,7 +467,16 @@ function renderReport(report: Report, byokNote?: string): void {
     filter.query = search.value;
     sync();
   });
-  controls.append(tabs, engine, owasp, search);
+  const reviewSelect = el("select");
+  reviewSelect.setAttribute("aria-label", "Review");
+  reviewSelect.append(new Option("Open findings", "open"));
+  reviewSelect.append(new Option("Dismissed findings", "dismissed"));
+  reviewSelect.append(new Option("All findings", "all"));
+  reviewSelect.addEventListener("change", () => {
+    reviewFilter.value = reviewSelect.value === "dismissed" || reviewSelect.value === "all" ? reviewSelect.value : "open";
+    sync();
+  });
+  controls.append(tabs, engine, owasp, search, reviewSelect);
 
   const drawFindings = () => {
     list.replaceChildren();
@@ -334,17 +486,25 @@ function renderReport(report: Report, byokNote?: string): void {
       return;
     }
     for (const finding of rows) {
-      list.append(findingCard(label, finding));
+      list.append(findingCard(label, finding, report.remediationTarget, reviewOf(finding), (next) => {
+        review[finding.id] = next;
+        saveReview(report.id, review);
+        sync();
+      }));
     }
   };
 
   function sync(): void {
+    const openCount = report.findings.filter((finding) => reviewOf(finding) !== "dismissed").length;
+    const confirmedCount = report.findings.filter((finding) => reviewOf(finding) === "confirmed").length;
+    const dismissedCount = report.findings.filter((finding) => reviewOf(finding) === "dismissed").length;
+    reviewSummary.textContent = `${String(openCount)} open, ${String(confirmedCount)} confirmed, ${String(dismissedCount)} dismissed. Dismissed findings stay inspectable.`;
     for (const tab of SEVERITY_TABS) {
       const button = tabs.querySelector(`button[data-severity="${tab}"]`);
       if (!(button instanceof HTMLButtonElement)) {
         continue;
       }
-      const amount = report.findings.filter((finding) => matches(finding, { ...filter, severity: tab })).length;
+      const amount = report.findings.filter((finding) => matches(finding, { ...filter, severity: tab }) && (reviewFilter.value === "all" || (reviewFilter.value === "dismissed" ? reviewOf(finding) === "dismissed" : reviewOf(finding) !== "dismissed"))).length;
       const name = tab === "all" ? "All" : `${tab[0]?.toUpperCase() ?? ""}${tab.slice(1)}`;
       button.textContent = `${name} ${String(amount)}`;
       button.setAttribute("aria-pressed", filter.severity === tab ? "true" : "false");
@@ -399,11 +559,31 @@ function toPrompt(finding: Finding): PromptFinding {
   return finding;
 }
 
-function findingCard(repoLabelText: string, finding: Finding): HTMLElement {
-  const card = el("article", `finding ${finding.severity}`);
+function findingCard(
+  repoLabelText: string,
+  finding: Finding,
+  remediationTarget: RemediationTarget | undefined,
+  review: ReviewState,
+  onReview: (next: ReviewState) => void,
+): HTMLElement {
+  const card = el("article", `finding ${finding.severity}${review === "dismissed" ? " dismissed" : ""}`);
+  card.dataset.findingId = finding.id;
   card.append(el("p", "severity", finding.severity));
   card.append(el("h2", undefined, plainTitle(finding)));
   card.append(el("p", "path", `${finding.path}:${String(finding.startLine)}`));
+  card.append(el("p", "scanner-finding", finding.message));
+  if (finding.challenge) {
+    const box = el("div", `challenge ${finding.challenge.verdict}`);
+    box.append(el("span", "badge", verdictLabel(finding.challenge.verdict)));
+    box.append(el("p", "meta", `${finding.challenge.confidence} confidence · ${finding.challenge.model}`));
+    box.append(el("p", undefined, finding.challenge.rationale));
+    for (const item of finding.challenge.evidence) {
+      box.append(el("p", "meta", `${item.path}:${String(item.line)} ${item.quote}`));
+    }
+    card.append(box);
+  }
+  const reviewLine = el("p", "review-state", review === "confirmed" ? "You confirmed this finding." : review === "dismissed" ? "You dismissed this finding. It is still in the report." : "Review this finding.");
+  card.append(reviewLine);
   const how = el("div");
   how.append(el("h3", undefined, "How to fix"));
   const steps = el("ol", "steps");
@@ -412,10 +592,30 @@ function findingCard(repoLabelText: string, finding: Finding): HTMLElement {
   }
   how.append(steps);
   card.append(how);
+  if (finding.candidatePatch) {
+    const patch = el("details", "meta");
+    patch.append(el("summary", undefined, "Candidate patch"));
+    patch.append(el("p", "patch-note", PATCH_REVIEW_NOTE));
+    patch.append(el("p", undefined, finding.candidatePatch.rationale));
+    const pre = el("pre");
+    pre.textContent = finding.candidatePatch.patch;
+    patch.append(pre);
+    card.append(patch);
+  }
   const actions = el("div", "card-actions");
+  const confirm = el("button", "quiet", review === "confirmed" ? "Confirmed" : "Confirm");
+  confirm.type = "button";
+  confirm.addEventListener("click", () => {
+    onReview("confirmed");
+  });
+  const dismiss = el("button", "quiet", review === "dismissed" ? "Restore" : "Dismiss");
+  dismiss.type = "button";
+  dismiss.addEventListener("click", () => {
+    onReview(review === "dismissed" ? "open" : "dismissed");
+  });
   const copy = el("button", "quiet", "Copy fix prompt");
   copy.type = "button";
-  const prompt = findingFixPrompt({ repoLabel: repoLabelText, finding });
+  const prompt = findingFixPrompt({ repoLabel: repoLabelText, finding, remediationTarget });
   copy.addEventListener("click", () => {
     void copyText(copy, prompt, "Copy fix prompt");
   });
@@ -431,7 +631,7 @@ function findingCard(repoLabelText: string, finding: Finding): HTMLElement {
     preview.setAttribute("aria-expanded", open ? "true" : "false");
     preview.textContent = open ? "Hide prompt" : "Preview prompt";
   });
-  actions.append(copy, preview);
+  actions.append(confirm, dismiss, copy, preview);
   card.append(actions, pre);
   card.append(el("p", "why", whyItMatters(finding.explanation.impact)));
   if (finding.snippet.length > 0 && !finding.snippet.startsWith("[snippet")) {
@@ -457,6 +657,7 @@ function isReport(value: unknown): value is Report {
 async function loadReport(): Promise<void> {
   const error = document.querySelector("#report-error");
   const byokNote = takeByokNote();
+  const challengeNote = takeChallengeNote();
   const parts = window.location.pathname.split("/").filter((part) => part.length > 0);
   const id = decodeURIComponent(parts[1] ?? "");
   try {
@@ -469,7 +670,7 @@ async function loadReport(): Promise<void> {
       document.querySelector("#report-loading")?.remove();
       return;
     }
-    renderReport(body, byokNote);
+    renderReport(body, byokNote, challengeNote);
   } catch {
     if (error instanceof HTMLElement) {
       error.textContent = "The report could not be loaded.";

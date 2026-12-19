@@ -1,3 +1,4 @@
+import { PATCH_REVIEW_NOTE, type RemediationTarget } from "./challenge-copy.ts";
 import { SEVERITY_RANK, type Severity } from "./model.ts";
 
 export type PromptFinding = {
@@ -43,7 +44,21 @@ export function whyItMatters(impact: string): string {
   return sentence;
 }
 
-export function findingFixPrompt(input: { repoLabel: string; finding: PromptFinding }): string {
+export function remediationLabel(target: RemediationTarget | undefined): string | undefined {
+  if (target === "claude-opus-5-5") {
+    return "Claude Opus 5.5";
+  }
+  if (target === "codex") {
+    return "Codex";
+  }
+  return undefined;
+}
+
+export function findingFixPrompt(input: {
+  repoLabel: string;
+  finding: PromptFinding;
+  remediationTarget?: RemediationTarget;
+}): string {
   const finding = input.finding;
   const steps = fixSteps(finding.explanation.fix)
     .map((step, index) => `${String(index + 1)}. ${step}`)
@@ -51,8 +66,11 @@ export function findingFixPrompt(input: { repoLabel: string; finding: PromptFind
   const top = finding.owasp.top10[0] ?? "";
   const llm = finding.owasp.llm[0] ?? "";
   const mcp = finding.owasp.mcp[0] ?? "";
+  const target = remediationLabel(input.remediationTarget);
   return [
     `Fix a security finding in ${input.repoLabel}.`,
+    target ? `Write the candidate patch for ${target}.` : "",
+    PATCH_REVIEW_NOTE,
     "",
     `File: ${finding.path}`,
     `Lines: ${String(finding.startLine)}-${String(finding.endLine)}`,
@@ -69,7 +87,8 @@ export function findingFixPrompt(input: { repoLabel: string; finding: PromptFind
     steps,
     "",
     "Change only what this finding requires. Do not weaken the check that found it.",
-  ].join("\n");
+    PATCH_REVIEW_NOTE,
+  ].filter((part, index, parts) => part.length > 0 || parts[index - 1] !== "").join("\n");
 }
 
 export type EngineNote = {
@@ -105,6 +124,7 @@ export function reportFixPrompt(input: {
   filtered: boolean;
   omitted?: number;
   gaps?: EngineNote[];
+  remediationTarget?: RemediationTarget;
 }): string {
   const ordered = [...input.findings].sort((left, right) => {
     const bySeverity = SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity];
@@ -138,11 +158,15 @@ export function reportFixPrompt(input: {
       steps,
     ].join("\n");
   });
+  const target = remediationLabel(input.remediationTarget);
   return [
     `Remediate the security findings in ${input.repoLabel}.`,
+    target ? `Write the candidate patches for ${target}.` : "",
+    PATCH_REVIEW_NOTE,
     note,
     gapNote,
     "Work from Critical to Low. After each fix, verify it and add a regression test.",
+    PATCH_REVIEW_NOTE,
     "",
     sections.join("\n\n"),
   ].filter((part) => part.length > 0).join("\n\n");

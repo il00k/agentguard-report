@@ -32,7 +32,7 @@
           <p id="scan-error" class="error" role="alert"></p>
         </form>
         <details class="byok" id="byok">
-          <summary>Bring your own xAI key</summary>
+          <summary>Bring your own keys</summary>
           <div class="byok-body">
             <p id="byok-how"></p>
             <p id="byok-scope"></p>
@@ -51,6 +51,28 @@
               <input id="xai-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
               <button id="byok-clear" class="quiet" type="button">Clear key</button>
             </div>
+            <label for="challenge-provider">Challenge model</label>
+            <select id="challenge-provider">
+              <option value="openai" selected>GPT-6.2 Sol (recommended)</option>
+              <option value="gemini">Gemini 4 (fallback)</option>
+            </select>
+            <label for="challenge-key">Challenge API key</label>
+            <div class="byok-row">
+              <input id="challenge-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
+              <button id="challenge-clear" class="quiet" type="button">Clear challenge key</button>
+            </div>
+            <p class="byok-clear-help">The challenge pass re-reads each finding against the scanned code. GPT-6.2 Sol is the default. Gemini 4 is the fallback. A likely false positive stays on the report beside the original scanner finding.</p>
+            <label for="remediation-target">Remediation target</label>
+            <select id="remediation-target">
+              <option value="claude-opus-5-5" selected>Claude Opus 5.5</option>
+              <option value="codex">Codex</option>
+            </select>
+            <label for="fix-key">Fix API key</label>
+            <div class="byok-row">
+              <input id="fix-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
+              <button id="fix-clear" class="quiet" type="button">Clear fix key</button>
+            </div>
+            <p class="byok-clear-help" id="patch-review-note">Every AI-generated patch is a candidate that must be re-scanned, tested, and human-reviewed before shipping.</p>
             <p class="byok-clear-help" id="byok-clear-help">Clear key empties the key field in this browser. It does not contact the server. The field is also cleared when a scan request is sent. If a scan is already running, the server holds that key in memory until the run finishes, fails, the browser disconnects, or a cap hits, then drops that copy.</p>
             <label class="byok-confirm" for="byok-confirm">
               <input id="byok-confirm" type="checkbox" />

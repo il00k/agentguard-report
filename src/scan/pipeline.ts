@@ -2,6 +2,17 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BYOK_CAPS, ByokRunCanceled, type GrokUse, type KeyLease } from "../domain/byok.ts";
+import {
+  CHALLENGE_CAPS,
+  challengeFindings,
+  challengeProviderFrom,
+  generateCandidatePatches,
+  remediationTargetFrom,
+  type ChallengeProvider,
+  type ChallengeUse,
+  type FixUse,
+  type RemediationTarget,
+} from "../domain/challenge.ts";
 import { explainFindings, type ExplainInput } from "../domain/explain.ts";
 import { ENGINE_IDS, reportIdFor, type EngineId, type EngineStatus, type Finding, type Report, type ReportSource } from "../domain/model.ts";
 import { normalizeFindings } from "../domain/normalize.ts";
@@ -36,8 +47,15 @@ export async function scanDirectory(input: {
   now?: Date;
   explain?: (findings: ExplainInput[]) => Promise<Map<string, { source: "grok" | "fallback"; impact: string; fix: string }>>;
   byok?: KeyLease;
+  challengeKey?: KeyLease;
+  fixKey?: KeyLease;
+  challengeProvider?: ChallengeProvider;
+  challengeModel?: string;
+  remediationTarget?: RemediationTarget;
   signal?: AbortSignal;
   onGrok?: (use: GrokUse) => void;
+  onChallenge?: (use: ChallengeUse) => void;
+  onFix?: (use: FixUse) => void;
   fetchImpl?: typeof fetch;
 }): Promise<Report> {
   const owner = input.source.kind === "github" ? input.source.owner : ".sample";
@@ -116,7 +134,7 @@ export async function scanDirectory(input: {
     if (input.signal?.aborted) {
       throw new ByokRunCanceled();
     }
-    const findings: Finding[] = normalized.findings.map((finding) => {
+    let findings: Finding[] = normalized.findings.map((finding) => {
       const explanation = explanations.get(finding.id) ?? {
         source: "fallback" as const,
         impact: finding.message,
@@ -137,6 +155,36 @@ export async function scanDirectory(input: {
         explanation,
       };
     });
+    const challengeSecret = input.challengeKey?.read();
+    const challenged = await challengeFindings(findings, input.fetchImpl ?? fetch, {
+      apiKey: challengeSecret,
+      provider: challengeProviderFrom(input.challengeProvider),
+      model: input.challengeModel,
+      timeoutMs: CHALLENGE_CAPS.timeoutMs,
+      maxFindings: CHALLENGE_CAPS.maxFindings,
+      maxCalls: CHALLENGE_CAPS.maxCalls,
+      signal: input.signal,
+      repoDir: input.repoDir,
+    });
+    findings = challenged.findings;
+    input.onChallenge?.(challenged.use);
+    if (input.signal?.aborted) {
+      throw new ByokRunCanceled();
+    }
+    const remediationTarget = remediationTargetFrom(input.remediationTarget);
+    const patched = await generateCandidatePatches(findings, input.fetchImpl ?? fetch, {
+      apiKey: input.fixKey?.read(),
+      target: remediationTarget,
+      timeoutMs: CHALLENGE_CAPS.timeoutMs,
+      maxFindings: CHALLENGE_CAPS.maxFindings,
+      signal: input.signal,
+      repoDir: input.repoDir,
+    });
+    findings = patched.findings;
+    input.onFix?.(patched.use);
+    if (input.signal?.aborted) {
+      throw new ByokRunCanceled();
+    }
     const report: Report = {
       version: 1,
       id,
@@ -148,6 +196,16 @@ export async function scanDirectory(input: {
       findings,
       omittedFindings: normalized.omittedFindings,
     };
+    if (challenged.use.mode === "byok") {
+      report.challenge = {
+        provider: challenged.use.provider,
+        model: challenged.use.model,
+        outcome: challenged.use.outcome,
+      };
+    }
+    if (remediationTarget) {
+      report.remediationTarget = remediationTarget;
+    }
     return report;
   } finally {
     await fs.rm(homeDir, { recursive: true, force: true });

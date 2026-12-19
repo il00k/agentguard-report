@@ -18,9 +18,17 @@ Secret matches are not copied into the report. Snippets from files that look lik
 
 A visitor can send an xAI key for one scan. The only accepted place is the `X-AgentGuard-XAI-Key` header on `POST /api/scans`. The same value in the URL or in the JSON body is refused and is not used.
 
+A challenge key is accepted only in `X-AgentGuard-Challenge-Key`. A fix key is accepted only in `X-AgentGuard-Fix-Key`. Those values are refused in the URL and in the JSON body. Any visitor key requires `"byokRiskAccepted": true`.
+
 The process copies the header into a lease, then deletes it from the request headers. The lease is released in a `finally` block when the run finishes, the client disconnects, the run fails, or a cap hits. **Clear key** on the scan form only empties the browser field. It does not send a request and does not release a key already held for a running scan. Scanner subprocesses do not receive the key. `XAI_API_KEY` from the server environment is a different value and is not passed to those processes either.
 
-Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. Model text that echoes the key is replaced with `[redacted]` before it is saved. Error objects are scrubbed before they are logged or sent to Sentry. Request logging in this process does not print headers. If `SENTRY_DSN` is set, Sentry events redact `x-agentguard-xai-key` and `Authorization`. A 401 or 403 from xAI, a 429, or a failed call keeps the static-analysis report and fills the explanation from the built-in text. The client shows a fixed sentence. That sentence does not include the key.
+Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. Model text that echoes the key is replaced with `[redacted]` before it is saved. Error objects are scrubbed before they are logged or sent to Sentry. Request logging in this process does not print headers. If `SENTRY_DSN` is set, Sentry events redact `x-agentguard-xai-key`, `x-agentguard-challenge-key`, `x-agentguard-fix-key`, `x-api-key`, `x-goog-api-key`, and `Authorization`. A 401 or 403 from xAI, a 429, or a failed call keeps the static-analysis report and fills the explanation from the built-in text. The client shows a fixed sentence. That sentence does not include the key.
+
+## Challenge pass
+
+The challenge pass is a second, advisory review of static findings. It runs only when a challenge key is present. The model call has no tools. Untrusted repository text is fenced, and a malformed verdict falls back to `uncertain` without failing the scan. The pass never hides or deletes a static finding. GPT-6.2 Sol is the preferred challenge model. Gemini 4 is the fallback.
+
+A candidate patch from Claude Opus 5.5 or Codex is not a shippable change. Re-scan the repository, run tests, and review the patch by hand before using it.
 
 The key is not placed in a Grok prompt, a queue payload, a background job argument, or a persisted structure. This process has no scan queue.
 
