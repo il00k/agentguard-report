@@ -12,7 +12,6 @@ import {
   type Report,
   type ReportId,
   type ReportSource,
-  type ReportSummary,
   type Risk,
   type Severity,
 } from "../domain/model.ts";
@@ -219,17 +218,6 @@ export function parseReport(value: unknown): Report | undefined {
     omittedFindings: typeof value.omittedFindings === "number" ? value.omittedFindings : 0,
   };
 }
-
-export function summarize(report: Report): ReportSummary {
-  return {
-    id: report.id,
-    source: report.source,
-    scannedAt: report.scannedAt,
-    risk: report.risk,
-    findingCount: report.findings.length,
-  };
-}
-
 
 function tokenBuffer(tokenHex: string | undefined): Buffer | undefined {
   if (tokenHex === undefined) {

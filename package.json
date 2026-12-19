@@ -1,7 +1,7 @@
 {
   "name": "agentguard-report",
   "version": "1.0.0",
-  "description": "Paste a public GitHub URL. Get a shareable static audit of the repo-open, CI, and code attack surface.",
+  "description": "Paste a public GitHub URL. Get a session-only static audit of the repo-open, CI, and code attack surface.",
   "type": "module",
   "license": "MIT",
   "private": false,

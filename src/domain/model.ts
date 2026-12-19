@@ -108,14 +108,6 @@ export type Report = {
   omittedFindings: number;
 };
 
-export type ReportSummary = {
-  id: ReportId;
-  source: ReportSource;
-  scannedAt: string;
-  risk: Risk;
-  findingCount: number;
-};
-
 export type RawFinding = {
   engine: EngineId;
   ruleId: string;
