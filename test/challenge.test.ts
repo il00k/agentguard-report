@@ -170,6 +170,34 @@ test("malformed model output falls back to uncertain and keeps the finding", asy
   }
 });
 
+test("findings past the challenge cap stay visible with an uncertain verdict", async () => {
+  const findings = Array.from({ length: 10 }, (_item, index) => finding(`f${String(index)}`));
+  const outcome = await challengeFindings(findings, async () => {
+    return Response.json({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            verdicts: findings.slice(0, 8).map((item) => ({
+              id: item.id,
+              verdict: "confirmed",
+              confidence: "high",
+              evidence: [{ path: item.path, line: item.startLine, quote: "eval(user_code)" }],
+              rationale: "Reachable.",
+              model: "gpt-6.2-sol",
+            })),
+          }),
+        },
+      }],
+    });
+  }, { apiKey: KEY, maxFindings: 8 });
+  assert.equal(outcome.findings.length, 10);
+  assert.equal(outcome.findings.filter((item) => item.challenge?.verdict === "confirmed").length, 8);
+  assert.equal(outcome.findings.filter((item) => item.challenge?.rationale.includes("challenge cap")).length, 2);
+  if (outcome.use.mode === "byok") {
+    assert.equal(outcome.use.outcome, "capped");
+  }
+});
+
 test("a rejected challenge key leaves findings visible", async () => {
   const outcome = await challengeFindings([finding()], async () => Response.json({ error: KEY }, { status: 401 }), {
     apiKey: KEY,
@@ -198,6 +226,7 @@ test("fix prompts and candidate patches carry the re-scan review rule", async ()
   });
   assert.match(brief, /Codex/);
   assert.ok(brief.includes(PATCH_REVIEW_NOTE));
+  assert.equal(anthropicFixBody([], "claude-opus-5-5", "tok").max_tokens, 8_000);
   assert.equal(payloadHasTools(anthropicFixBody([], "claude-opus-5-5", "tok")), false);
   assert.equal(payloadHasTools(openaiFixBody([], "gpt-5.3-codex", "tok", "codex")), false);
   const patched = await generateCandidatePatches([finding()], async () => {

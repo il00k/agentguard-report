@@ -32,7 +32,9 @@ import {
   CHALLENGE_HEADER,
   FIX_HEADER,
   challengeNote,
+  CHALLENGE_CAPS,
   challengeProviderFrom,
+  challengeProviderIssue,
   readVisitorHeader,
   remediationTargetFrom,
   type ChallengeProvider,
@@ -489,6 +491,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       }
       let use: GrokUse | undefined;
       let challengeUse: ChallengeUse | undefined;
+      if (challengeLease) {
+        const providerIssue = challengeProviderIssue(payload.challengeProvider);
+        if (providerIssue) {
+          sendJson(res, 400, { error: providerIssue }, pathname);
+          return;
+        }
+      }
       const challengeProvider = challengeProviderFrom(payload.challengeProvider);
       const remediationTarget = remediationTargetFrom(payload.remediationTarget);
       const scan = scanUrl(payload.url, deps, {
@@ -510,8 +519,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
           deps.trustRailwayProxy ?? trustsRailwayProxy(),
         ),
       });
+      const extraModelMs = deps.byokRunTimeoutMs === undefined
+        ? (challengeLease ? CHALLENGE_CAPS.timeoutMs : 0) + (fixLease ? CHALLENGE_CAPS.timeoutMs : 0)
+        : 0;
       const report = keyed
-        ? await withRunCap(scan, deps.byokRunTimeoutMs ?? BYOK_CAPS.runTimeoutMs, () => controller.abort())
+        ? await withRunCap(scan, (deps.byokRunTimeoutMs ?? BYOK_CAPS.runTimeoutMs) + extraModelMs, () => controller.abort())
         : await scan;
       if (controller.signal.aborted) {
         throw new ByokRunCanceled();

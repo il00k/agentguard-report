@@ -4,6 +4,7 @@ import { redactText } from "../boundary/redact.ts";
 import { readSnippet } from "../boundary/snippet.ts";
 import { scrubText } from "./byok.ts";
 import {
+  challengeCappedNote,
   challengeLimitedNote,
   challengeRejectedNote,
   challengeUnavailableNote,
@@ -22,6 +23,7 @@ export {
   CHALLENGE_HEADER,
   FIX_HEADER,
   PATCH_REVIEW_NOTE,
+  challengeCappedNote,
   challengeLimitedNote,
   challengeRejectedNote,
   challengeUnavailableNote,
@@ -126,6 +128,16 @@ export function readVisitorHeader(value: string | string[] | undefined):
 
 export function challengeProviderFrom(value: unknown): ChallengeProvider {
   return typeof value === "string" && isChallengeProvider(value) ? value : "openai";
+}
+
+export function challengeProviderIssue(value: unknown): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value === "string" && isChallengeProvider(value)) {
+    return undefined;
+  }
+  return "Choose GPT-6.2 Sol or Gemini 4 for the challenge pass.";
 }
 
 export function remediationTargetFrom(value: unknown): RemediationTarget | undefined {
@@ -393,7 +405,7 @@ export function openaiFixBody(inputs: ChallengeInput[], model: string, token: st
 export function anthropicFixBody(inputs: ChallengeInput[], model: string, token: string): Record<string, unknown> {
   return {
     model,
-    max_tokens: 2_000,
+    max_tokens: 8_000,
     temperature: 0,
     system: fixSystemPrompt(token),
     messages: [{ role: "user", content: challengeUserContent(inputs, token) }],
@@ -623,14 +635,21 @@ export async function challengeFindings(
     : new Map<string, ChallengeVerdict>();
   const selectedIds = new Set(selected.map((finding) => finding.id));
   const fallback = uncertainVerdict(model, "The challenge model did not return a usable verdict.");
+  const capped = uncertainVerdict(model, "This finding was past the challenge cap and was not reviewed.");
   const next = findings.map((finding) => {
     if (!selectedIds.has(finding.id)) {
-      return finding;
+      return { ...finding, challenge: sealVerdict(capped, secret) };
     }
     const verdict = verdicts.get(finding.id) ?? fallback;
     return { ...finding, challenge: sealVerdict(verdict, secret) };
   });
-  const outcome = !posted.ok ? posted.failure : verdicts.size === 0 ? "unavailable" : "ok";
+  const outcome = !posted.ok
+    ? posted.failure
+    : verdicts.size === 0
+      ? "unavailable"
+      : findings.length > selected.length
+        ? "capped"
+        : "ok";
   return { findings: next, use: { mode: "byok", provider, model, outcome } };
 }
 
@@ -725,6 +744,9 @@ export function challengeNote(use: ChallengeUse | undefined): string | undefined
   }
   if (use.outcome === "rate-limited") {
     return challengeLimitedNote();
+  }
+  if (use.outcome === "capped") {
+    return challengeCappedNote();
   }
   return challengeUnavailableNote();
 }

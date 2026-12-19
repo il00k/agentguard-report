@@ -168,9 +168,6 @@ export async function scanDirectory(input: {
     });
     findings = challenged.findings;
     input.onChallenge?.(challenged.use);
-    if (input.signal?.aborted) {
-      throw new ByokRunCanceled();
-    }
     const remediationTarget = remediationTargetFrom(input.remediationTarget);
     const patched = await generateCandidatePatches(findings, input.fetchImpl ?? fetch, {
       apiKey: input.fixKey?.read(),
@@ -182,9 +179,6 @@ export async function scanDirectory(input: {
     });
     findings = patched.findings;
     input.onFix?.(patched.use);
-    if (input.signal?.aborted) {
-      throw new ByokRunCanceled();
-    }
     const report: Report = {
       version: 1,
       id,

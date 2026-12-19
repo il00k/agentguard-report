@@ -177,6 +177,15 @@ test("a challenge key is header-only, requires acknowledgement, and never lands 
     assert.equal(query.status, 400);
     assert.equal(await query.text(), JSON.stringify({ error: byokHeaderOnlyMessage() }));
 
+    const badProvider = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [CHALLENGE_HEADER]: CHALLENGE_KEY },
+      body: JSON.stringify({ url: REPO_URL, byokRiskAccepted: true, challengeProvider: "gemini-typo" }),
+    });
+    assert.equal(badProvider.status, 400);
+    assert.match(await badProvider.text(), /GPT-6.2 Sol or Gemini 4/);
+    assert.equal(app.calls.length, 0);
+
     const bodyKey = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
       headers: { "content-type": "application/json" },

@@ -131,13 +131,13 @@ function takeChallengeNote(): string | undefined {
   return note !== null && isChallengeNote(note) ? note : undefined;
 }
 
-function reviewKey(reportId: string): string {
-  return `agentguard-review:${reportId}`;
+function reviewKey(reportId: string, scannedAt: string): string {
+  return `agentguard-review:${reportId}:${scannedAt}`;
 }
 
-function loadReview(reportId: string): Record<string, ReviewState> {
+function loadReview(reportId: string, scannedAt: string): Record<string, ReviewState> {
   try {
-    const raw = sessionStorage.getItem(reviewKey(reportId));
+    const raw = sessionStorage.getItem(reviewKey(reportId, scannedAt));
     if (raw === null) {
       return {};
     }
@@ -157,8 +157,8 @@ function loadReview(reportId: string): Record<string, ReviewState> {
   }
 }
 
-function saveReview(reportId: string, review: Record<string, ReviewState>): void {
-  sessionStorage.setItem(reviewKey(reportId), JSON.stringify(review));
+function saveReview(reportId: string, scannedAt: string, review: Record<string, ReviewState>): void {
+  sessionStorage.setItem(reviewKey(reportId, scannedAt), JSON.stringify(review));
 }
 
 function clearField(buttonSelector: string, fieldSelector: string): void {
@@ -265,8 +265,9 @@ function wireForm(): void {
           headers[FIX_HEADER] = fix;
           secrets.push(fix);
         }
+        const keysPanel = document.querySelector("#byok");
         const target = selectedValue("#remediation-target");
-        if (target === "claude-opus-5-5" || target === "codex") {
+        if (keysPanel instanceof HTMLDetailsElement && keysPanel.open && (target === "claude-opus-5-5" || target === "codex")) {
           payload.remediationTarget = target;
         }
         if (secrets.length > 0) {
@@ -350,7 +351,7 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
     root.append(el("p", "status", challengeNote));
   }
   const label = repoLabel(report.source);
-  const review = loadReview(report.id);
+  const review = loadReview(report.id, report.scannedAt);
   const reviewFilter = { value: "open" as "open" | "dismissed" | "all" };
 
   const action = el("section", "action");
@@ -488,7 +489,7 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
     for (const finding of rows) {
       list.append(findingCard(label, finding, report.remediationTarget, reviewOf(finding), (next) => {
         review[finding.id] = next;
-        saveReview(report.id, review);
+        saveReview(report.id, report.scannedAt, review);
         sync();
       }));
     }

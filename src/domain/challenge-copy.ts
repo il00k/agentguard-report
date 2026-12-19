@@ -54,6 +54,15 @@ export function challengeUnavailableNote(): string {
   return "The challenge request did not finish. Findings stay visible with an uncertain challenge verdict.";
 }
 
+export function challengeCappedNote(): string {
+  return "The challenge pass reviewed the highest-severity findings first. Remaining findings stay visible with an uncertain challenge verdict.";
+}
+
 export function isChallengeNote(value: string): boolean {
-  return value === challengeRejectedNote() || value === challengeLimitedNote() || value === challengeUnavailableNote();
+  return (
+    value === challengeRejectedNote() ||
+    value === challengeLimitedNote() ||
+    value === challengeUnavailableNote() ||
+    value === challengeCappedNote()
+  );
 }

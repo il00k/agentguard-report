@@ -137,6 +137,7 @@ async function exerciseByok(page: Page): Promise<void> {
   expect(request.url()).not.toContain("apiKey");
   expect(request.postData() ?? "").not.toContain(VISITOR_KEY);
   expect(request.headers()["x-agentguard-xai-key"]).toBe(VISITOR_KEY);
+  expect(request.postData() ?? "").toContain("remediationTarget");
   const response = await responsePromise;
   expect(await response.text()).not.toContain(VISITOR_KEY);
   await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
