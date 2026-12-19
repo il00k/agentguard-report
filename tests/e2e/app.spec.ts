@@ -73,6 +73,28 @@ async function openSample(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }
 
+const SESSION_REPORT = {
+  id: "octocat--hello-world",
+  source: { kind: "github", url: "https://github.com/octocat/Hello-World", owner: "octocat", repo: "hello-world" },
+  scannedAt: "2026-12-19T00:00:00.000Z",
+  risk: { label: "clean", counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 } },
+  engines: {},
+  findings: [],
+  omittedFindings: 0,
+};
+
+async function openSessionReport(page: Page): Promise<void> {
+  const reportHtml = await (await page.request.get("/report/.sample--planted-agent")).text();
+  await page.route("**/report/octocat--hello-world", async (route) => {
+    await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: reportHtml });
+  });
+  await page.route("**/api/reports/octocat--hello-world", async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SESSION_REPORT) });
+  });
+  await page.goto("/report/octocat--hello-world");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("octocat/hello-world");
+}
+
 const VISITOR_KEY = "xai-test-fixture-key-0001";
 
 async function exerciseByok(page: Page): Promise<void> {
@@ -272,15 +294,7 @@ test.describe("desktop", () => {
   });
 
   test("report Clear keeps the report when the session delete fails", async ({ page }) => {
-    const report = {
-      id: "octocat--hello-world",
-      source: { kind: "github", url: "https://github.com/octocat/Hello-World", owner: "octocat", repo: "hello-world" },
-      scannedAt: "2026-12-19T00:00:00.000Z",
-      risk: { label: "clean", counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 } },
-      engines: {},
-      findings: [],
-      omittedFindings: 0,
-    };
+    const report = SESSION_REPORT;
     const samplePage = await page.request.get("/report/.sample--planted-agent");
     expect(samplePage.ok()).toBeTruthy();
     const reportHtml = await samplePage.text();
@@ -372,12 +386,19 @@ test.describe("desktop", () => {
     await expect(source).toContainText("·");
   });
 
-  test("the report copies every fix and exports JSON and SARIF", async ({ page }) => {
+  test("the report copies every fix and exports JSON, SARIF, and PDF", async ({ page }) => {
     await openSample(page);
     await page.getByRole("button", { name: "Copy all fixes as agent prompt" }).click();
     await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
     const jsonHref = await page.getByRole("link", { name: "JSON", exact: true }).getAttribute("href");
     const sarifHref = await page.getByRole("link", { name: "SARIF", exact: true }).getAttribute("href");
+    const pdfHref = await page.getByRole("link", { name: "Download PDF", exact: true }).getAttribute("href");
+    expect(pdfHref).toBe("/api/reports/.sample--planted-agent/export.pdf");
+    const pdf = await page.request.get(pdfHref ?? "");
+    expect(pdf.ok()).toBeTruthy();
+    expect(pdf.headers()["content-type"]).toBe("application/pdf");
+    expect(pdf.headers()["content-disposition"]).toMatch(/^attachment; filename="[A-Za-z0-9._-]+\.pdf"$/);
+    expect((await pdf.body()).subarray(0, 5).toString("latin1")).toBe("%PDF-");
     expect(jsonHref).toBeTruthy();
     expect(sarifHref).toBeTruthy();
     const json = await page.request.get(jsonHref ?? "");
@@ -486,7 +507,7 @@ test.describe("desktop", () => {
     const tops = await page.locator(".action-tools").locator("button, a").evaluateAll((nodes) => {
       return nodes.map((node) => Math.round(node.getBoundingClientRect().top));
     });
-    expect(tops.length).toBe(4);
+    expect(tops.length).toBe(5);
     expect(new Set(tops).size).toBe(1);
   });
 
@@ -524,6 +545,18 @@ test.describe("tablet", () => {
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(768);
   });
 
+  test("a session report's action row wraps inside a narrow tablet", async ({ page }) => {
+    await page.setViewportSize({ width: 730, height: 1024 });
+    await openSessionReport(page);
+    await expect(page.getByRole("button", { name: "Clear", exact: true })).toBeVisible();
+    await noOverflow(page);
+    const rights = await page.locator(".action-tools").locator("button, a").evaluateAll((nodes) => {
+      return nodes.map((node) => Math.round(node.getBoundingClientRect().right));
+    });
+    expect(rights.length).toBe(6);
+    expect(Math.max(...rights)).toBeLessThanOrEqual(730);
+  });
+
   test("the scan flow stacks on a tablet without overflow", async ({ page }) => {
     await page.goto("/");
     await noOverflow(page);
@@ -548,6 +581,10 @@ test.describe("mobile", () => {
     await noOverflow(page);
     await expect(page.getByRole("button", { name: "Copy all fixes as agent prompt" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Share link" })).toBeVisible();
+    const pdf = page.getByRole("link", { name: "Download PDF", exact: true });
+    await expect(pdf).toBeVisible();
+    const pdfBox = await pdf.boundingBox();
+    expect((pdfBox?.x ?? 0) + (pdfBox?.width ?? 0)).toBeLessThanOrEqual(390);
     await assertFilterLabelsFit(page);
     for (const label of ["Engine", "OWASP", "Search findings", "Review"]) {
       const box = await page.getByLabel(label).boundingBox();

@@ -40,7 +40,7 @@ A keyed request must include `"byokRiskAccepted": true` in the JSON body. The sc
 
 `/api/*` responses send `Cache-Control: no-store`. Every response sends `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The Content-Security-Policy stays limited to this origin. The page loads no third-party scripts.
 
-A successful scan stores the report in process memory and sets an `agentguard_session` cookie (`HttpOnly; SameSite=Strict; Path=/`). The report URL is readable only with that cookie. `GET /api/reports` returns 404. **Clear** deletes the session report. Idle sessions expire after 30 minutes. The sample report is always public and uses fake synthetic example data. User scans stay session-only.
+A successful scan stores the report in process memory and sets an `agentguard_session` cookie (`HttpOnly; SameSite=Strict; Path=/`). The report URL is readable only with that cookie. The JSON, SARIF, and PDF exports use the same check. The PDF is built in memory and is not written to disk. `GET /api/reports` returns 404. **Clear** deletes the session report. Idle sessions expire after 30 minutes. The sample report is always public and uses fake synthetic example data. User scans stay session-only.
 
 A run stops at 120 seconds. The Grok call stops at 20 seconds. The server sends at most 8 findings in 1 Grok request. One address can start 4 of these scans in 1 hour.
 

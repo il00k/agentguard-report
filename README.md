@@ -74,7 +74,7 @@ The browser sends the challenge key only in `X-AgentGuard-Challenge-Key`, and an
 
 Choose Claude Opus 5.5 or Codex as the remediation target. Copied fix prompts name that target. If a fix key is supplied, the server may attach a candidate patch. Every AI-generated patch is a candidate that must be re-scanned, tested, and human-reviewed before shipping.
 
-On the report page, Confirm and Dismiss record your review. Dismissed findings stay inspectable and reversible. JSON and SARIF exports include the challenge metadata.
+On the report page, Confirm and Dismiss record your review. Dismissed findings stay inspectable and reversible. JSON, SARIF, and PDF exports include the challenge metadata.
 
 ## Run it yourself
 
@@ -150,7 +150,9 @@ Trivy uses `TRIVY_CACHE_DIR`. The server refreshes that vulnerability database o
 
 Findings that share a file, a starting line, and the same primary OWASP Top 10 and LLM categories become one card. The card keeps every engine and rule id. Every finding is tagged with OWASP Top 10 2021, OWASP LLM Top 10 2025, and OWASP MCP Top 10 2025.
 
-User reports stay in process memory for the owning session and expire after 30 minutes of idle time. **Clear** deletes the session report. Export JSON or SARIF from the report page in that same browser session. The sample report is always public. It uses fake synthetic example data and is not a scan of a real repository. User scans stay session-only.
+User reports stay in process memory for the owning session and expire after 30 minutes of idle time. **Clear** deletes the session report. Export JSON, SARIF, or PDF from the report page in that same browser session. The sample report is always public. It uses fake synthetic example data and is not a scan of a real repository. User scans stay session-only.
+
+**Download PDF** is a report you can read offline or attach to a ticket. The first page has the repository, commit, scan time, risk, severity and OWASP counts, and engine coverage. Each finding follows, critical first, with its rule, location, OWASP tags, challenge verdict, and fix steps. The server builds the PDF in memory for each request and does not write it to disk. The sample PDF says on every page that it uses fake example data.
 
 ## How this differs from cfgaudit
 
@@ -192,3 +194,5 @@ The scanner binaries are separate programs and keep their own licenses:
 | zizmor, actionlint | MIT | upstream release |
 | Opengrep | LGPL-2.1 | unmodified binary, run as a separate process |
 | shellcheck | GPL-3.0 | OS package, separate process |
+
+The PDF export uses pdfkit and fontkit, both MIT. It bundles DejaVu Sans, Sans Bold, and Sans Mono 2.37 under `fonts/`, so the image needs no system fonts. Their license is in [fonts/LICENSE](fonts/LICENSE).

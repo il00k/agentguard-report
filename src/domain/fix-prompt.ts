@@ -18,6 +18,42 @@ export type PromptFinding = {
 const RULE_TITLE =
   /^(CFG\d+|SC\d+|CVE-|GHSA-|agentguard\.|zizmor\/|actionlint\/|secret:|DS-|KSV-|AWS-|AVD-)/;
 
+export const SAMPLE_NOTICE =
+  "This sample uses fake synthetic example data for demonstration. It is not a scan of a real repository.";
+
+export function compareFindings(
+  left: Pick<PromptFinding, "severity" | "path" | "startLine">,
+  right: Pick<PromptFinding, "severity" | "path" | "startLine">,
+): number {
+  const bySeverity = SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity];
+  if (bySeverity !== 0) {
+    return bySeverity;
+  }
+  if (left.path !== right.path) {
+    return left.path < right.path ? -1 : 1;
+  }
+  return left.startLine - right.startLine;
+}
+
+export function actionSentence(input: { critical: number; high: number; findings: number; incomplete: boolean }): string {
+  if (input.critical + input.high === 0) {
+    if (input.findings === 0 && input.incomplete) {
+      return "This scan did not cover the whole repository, so an empty list is not a clean result.";
+    }
+    return input.findings === 0
+      ? "Nothing in this scan needs action."
+      : "No critical or high issues. Review the remaining findings when you have time.";
+  }
+  const parts = [];
+  if (input.critical > 0) {
+    parts.push(`${String(input.critical)} critical`);
+  }
+  if (input.high > 0) {
+    parts.push(`${String(input.high)} high`);
+  }
+  return `${parts.join(" and ")} need action first.`;
+}
+
 export function plainTitle(finding: { title: string; message: string }): string {
   const title = finding.title.trim();
   if (!RULE_TITLE.test(title)) {
@@ -126,16 +162,7 @@ export function reportFixPrompt(input: {
   gaps?: EngineNote[];
   remediationTarget?: RemediationTarget;
 }): string {
-  const ordered = [...input.findings].sort((left, right) => {
-    const bySeverity = SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity];
-    if (bySeverity !== 0) {
-      return bySeverity;
-    }
-    if (left.path !== right.path) {
-      return left.path < right.path ? -1 : 1;
-    }
-    return left.startLine - right.startLine;
-  });
+  const ordered = [...input.findings].sort(compareFindings);
   const scope = input.filtered
     ? "This brief includes only the findings that match the current report filters."
     : "This brief includes the findings kept in the report, highest severity first.";

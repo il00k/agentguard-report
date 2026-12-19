@@ -27,6 +27,7 @@ import {
   type KeyLease,
 } from "../domain/byok.ts";
 import { clientIpFromRequest, trustsRailwayProxy } from "./client-ip.ts";
+import { pdfDownloadFilename, reportToPdf } from "../domain/pdf-export.ts";
 import { reportToSarif } from "../domain/sarif-export.ts";
 import {
   CHALLENGE_HEADER,
@@ -211,7 +212,7 @@ function withRunCap(work: Promise<Report>, ms: number, abort: () => void): Promi
 function send(
   res: http.ServerResponse,
   status: number,
-  body: string,
+  body: string | Buffer,
   type: string,
   pathname: string,
   extra: Record<string, string> = {},
@@ -563,7 +564,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     sendJson(res, 404, { error: "Report not found." }, pathname);
     return;
   }
-  const exportMatch = /^\/api\/reports\/([^/]+)\/export\.(json|sarif)$/.exec(pathname);
+  const exportMatch = /^\/api\/reports\/([^/]+)\/export\.(json|sarif|pdf)$/.exec(pathname);
   if (method === "GET" && exportMatch) {
     const id = decodeURIComponent(exportMatch[1] ?? "");
     const kind = exportMatch[2];
@@ -578,6 +579,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     }
     if (kind === "sarif") {
       sendJson(res, 200, reportToSarif(report), pathname);
+      return;
+    }
+    if (kind === "pdf") {
+      const pdf = await reportToPdf(report);
+      send(res, 200, pdf, "application/pdf", pathname, {
+        "content-disposition": `attachment; filename="${pdfDownloadFilename(report)}"`,
+        "content-length": String(pdf.length),
+      });
       return;
     }
     sendJson(res, 200, report, pathname);
