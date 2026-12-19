@@ -6,7 +6,7 @@ The report lives only in the browser session that ran the scan. `/report/<owner>
 
 ## Screenshots
 
-Landing page and a sample report. The sample is generated at runtime when `AGENTGUARD_ENABLE_DEMO=1`, so the findings are intentional.
+Landing page and a sample report. The sample is built from clearly fake synthetic example data in memory. It is not a scan of a real repository.
 
 ![Landing page with the scan form, Bring your own keys, the scan-flow diagram, and expandable feature cards](docs/screenshots/landing.png)
 
@@ -21,9 +21,9 @@ pnpm install
 pnpm start
 ```
 
-Open http://127.0.0.1:8080 and paste a public repository URL. Set `AGENTGUARD_ENABLE_DEMO=1` before start when you want the sample report on the landing page.
+Open http://127.0.0.1:8080 and paste a public repository URL. The landing page always links to the sample report. That sample uses fake synthetic example data.
 
-The landing page keeps **Bring your own keys** on the scan form. Below that form, a scan-flow diagram shows `6 static engines`, then `Unified SARIF 2.1.0`, then `Advisory challenge-agent pass`, then `Fix-and-review loop`. Expandable cards explain the two key paths, why the stack is built this way, how agent switching works, and how the six engines run.
+The landing page keeps **Bring your own keys** on the scan form. Below that form, a scan-flow diagram shows `6 static engines`, then `Unified SARIF 2.1.0`, then `Advisory challenge-agent pass`, then `Fix-and-review loop`. Expandable cards explain hosted Auto, self-hosted model IDs, why the stack is built this way, how agent switching works, and how the six engines run.
 
 Install the scanners when you want more than a skipped-engine report:
 
@@ -38,9 +38,9 @@ Set `XAI_API_KEY` to fill explanations from the xAI Grok API. The model defaults
 
 ## Bring your own xAI key
 
-On the scan form, open **Bring your own keys** and paste a key from the xAI console. Leave the field blank when you want the server key, or the built-in explanation if the server has no key.
+On the hosted scan form, open **Bring your own keys** and paste a Grok Build or xAI API key. Leave model selection on Auto. Grok picks the models under the hood. The same key writes explanations and runs the advisory challenge pass. Leave the field blank when you want the server key, or the built-in explanation if the server has no key.
 
-There are two optional key paths. Path A uses one Grok Build API key. Paste it in **xAI API key** and leave the challenge and fix keys blank. Path B adds a challenge key for GPT-6.2 Sol or Gemini 4, and a fix key for Claude Opus 5.5 or Codex. **Challenge model** and **Remediation target** switch those roles. A dropdown change does not move a key between fields.
+Self-hosted Docker deployments set `AGENTGUARD_SELF_HOSTED=1`. That form shows model ID fields, a challenge provider, and optional challenge and fix keys. `XAI_MODEL`, `AGENTGUARD_CHALLENGE_PROVIDER`, `AGENTGUARD_CHALLENGE_MODEL`, and `AGENTGUARD_FIX_MODEL` set the defaults. A self-hoster can type a newer model ID when a better model ships.
 
 The browser sends the key only in the `X-AgentGuard-XAI-Key` request header for that one `POST /api/scans`. The field is a password input with `autocomplete="off"` and `spellcheck="false"`. **Clear key** empties the field in the browser and does not contact the server. The page also clears the field when the request is sent. The page does not write the key to `localStorage`, `sessionStorage`, or cookies.
 
@@ -138,7 +138,7 @@ Trivy uses `TRIVY_CACHE_DIR`. The server refreshes that vulnerability database o
 
 Findings that share a file, a starting line, and the same primary OWASP Top 10 and LLM categories become one card. The card keeps every engine and rule id. Every finding is tagged with OWASP Top 10 2021, OWASP LLM Top 10 2025, and OWASP MCP Top 10 2025.
 
-User reports stay in process memory for the owning session and expire after 30 minutes of idle time. **Clear** deletes the session report. Export JSON or SARIF from the report page in that same browser session. The sample report is public only when `AGENTGUARD_ENABLE_DEMO=1`.
+User reports stay in process memory for the owning session and expire after 30 minutes of idle time. **Clear** deletes the session report. Export JSON or SARIF from the report page in that same browser session. The sample report is always public. It uses fake synthetic example data and is not a scan of a real repository. User scans stay session-only.
 
 ## How this differs from cfgaudit
 
@@ -159,7 +159,7 @@ pnpm test
 pnpm test:e2e
 ```
 
-`pnpm test:e2e` starts the app with `AGENTGUARD_ENABLE_DEMO=1` and clicks through the landing page and the sample report in Chromium. Install the scanner binaries first so the sample report has findings. The first run also installs the Playwright browser with `pnpm exec playwright install chromium`.
+`pnpm test:e2e` starts the app and clicks through the landing page and the synthetic sample report in Chromium. Install the scanner binaries when you want fixture scans to exercise every engine. The first run also installs the Playwright browser with `pnpm exec playwright install chromium`.
 
 `AGENTGUARD_REQUIRE_ENGINES=1 pnpm test` fails when a v1 binary is missing. The planted tree is generated into a temporary directory at runtime. It includes a `.cfgaudit.yml` that tries to disable rules. The fixture test expects cfgaudit to report them anyway.
 
