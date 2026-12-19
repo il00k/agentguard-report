@@ -122,7 +122,7 @@ test("the image installs find and uses an init process", () => {
 
 test("scans past the concurrency limit are refused before a clone", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-limit-"));
-  const store = openStore(path.join(dir, "reports.db"));
+  const store = openStore();
   const server = createApp({
     store,
     rulesDir: dir,

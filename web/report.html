@@ -13,14 +13,15 @@
       <div class="frame bar">
         <a class="mark" href="/">AgentGuard Report</a>
         <nav class="nav" aria-label="Site">
-          <a href="/report/.sample--planted-agent">Sample report</a>
+          <a data-sample-link hidden href="/report/.sample--planted-agent">Sample report</a>
           <a href="https://github.com/il00k/agentguard-report">GitHub</a>
         </nav>
       </div>
     </header>
-    <main id="report-root" class="frame report">
+    <main class="frame report">
       <p id="report-loading" class="status">Loading report…</p>
       <p id="report-error" class="error" role="alert"></p>
+      <div id="report-root"></div>
     </main>
     <script type="module" src="/assets/client.js"></script>
   </body>

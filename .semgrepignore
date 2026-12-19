@@ -1,2 +1,5 @@
-# Planted insecure fixtures. Semgrep CI still scans the application.
-fixtures/
+# Application sources are scanned. Generated and dependency trees are not.
+node_modules/
+dist/
+web/dist/
+data/

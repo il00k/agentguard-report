@@ -158,7 +158,7 @@ async function harness(options?: {
 }): Promise<Harness> {
   resetInflight();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-byok-"));
-  const store = openStore(path.join(dir, "reports.db"));
+  const store = openStore();
   const calls: ScanExecution[] = [];
   const errors: unknown[] = [];
   const server = createApp({
@@ -221,6 +221,7 @@ test("the caps are one sentence the page and the docs share", () => {
     assert.ok(text.includes(sentence), file);
     assert.ok(text.includes(BYOK_LOG_QUALIFIER), file);
     assert.equal(text.includes("not written to SQLite, disk, the response, the HTML, or logs"), false);
+    assert.equal(text.includes("SQLite"), false);
   }
 });
 
@@ -349,7 +350,7 @@ test("the lease drops the key and the header parser refuses query and body field
   assert.equal(gate.allow("203.0.113.5", start + BYOK_CAPS.ipWindowMs + 11), "allow");
 });
 
-test("the scan response and the database omit the visitor key on success and on failure", async () => {
+test("the scan response and the session store omit the visitor key on success and on failure", async () => {
   let lease: KeyLease | undefined;
   const app = await harness({
     execute: (execution) => {
@@ -371,11 +372,17 @@ test("the scan response and the database omit the visitor key on success and on 
       assert.equal(text.includes(KEY), false);
       assert.match(text, /\[redacted\]/);
       assert.ok(text.includes(byokRejectedNote()));
-      const saved = app.store.get(sampleReport().id);
+      const cookie = response.headers.getSetCookie().find((item) => item.startsWith("agentguard_session="))?.split(";")[0];
+      assert.ok(cookie);
+      const token = cookie.slice("agentguard_session=".length);
+      const saved = app.store.readSession(token, sampleReport().id);
       assert.equal(JSON.stringify(saved).includes(KEY), false);
       assert.equal(JSON.stringify(saved).includes("grokNote"), false);
-      const again = await fetch(`http://127.0.0.1:${String(app.port)}/api/reports/${sampleReport().id}`);
+      const again = await fetch(`http://127.0.0.1:${String(app.port)}/api/reports/${sampleReport().id}`, {
+        headers: { cookie },
+      });
       const stored = await again.text();
+      assert.equal(again.status, 200);
       assert.equal(stored.includes(KEY), false);
       assert.equal(stored.includes("grokNote"), false);
     });
@@ -504,7 +511,8 @@ test("the run cap stops the response and does not save a late report", async () 
     assert.ok(Date.now() - started < 1_000);
     assert.equal(lease?.read(), undefined);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.equal(app.store.list().length, 0);
+    const unsaved = await fetch(`http://127.0.0.1:${String(app.port)}/api/reports/${sampleReport().id}`);
+    assert.equal(unsaved.status, 404);
     assert.equal(containsSecret(app.dir, KEY), false);
   } finally {
     await app.close();
@@ -664,7 +672,7 @@ test("a timed-out visitor scan frees its concurrency slot", async () => {
     timeoutMs: 40,
     maxConcurrentScans: 1,
     execute: async (execution) => {
-      if (execution.signal === undefined) {
+      if (execution.byok === undefined) {
         return sampleReport();
       }
       const result = await runIsolated({

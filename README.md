@@ -1,12 +1,12 @@
 # AgentGuard Report
 
-Before you clone, fork, or open an untrusted GitHub repo in Claude Code, Cursor, or Codex—paste its URL to statically audit the full repo-open, CI, and code attack surface (agent configs & skills, GitHub Actions workflows, shell scripts, dependencies/IaC/secrets, and code) in one shareable Grok-explained report.
+Before you clone, fork, or open an untrusted GitHub repo in Claude Code, Cursor, or Codex—paste its URL to statically audit the full repo-open, CI, and code attack surface (agent configs & skills, GitHub Actions workflows, shell scripts, dependencies/IaC/secrets, and code) in one Grok-explained report.
 
-The report has a stable permalink, `/report/<owner>--<repo>`. Scanning the same repository again updates that report.
+The report lives only in the browser session that ran the scan. `/report/<owner>--<repo>` works in that session. **Clear** deletes the session report. A copied URL does not open the report in another browser.
 
 ## Screenshots
 
-Landing page and a sample report. The sample is the planted fixture in this repository, so the findings are intentional.
+Landing page and a sample report. The sample is generated at runtime when `AGENTGUARD_ENABLE_DEMO=1`, so the findings are intentional.
 
 ![Landing page with a GitHub URL field and the five scan surfaces](docs/screenshots/landing.png)
 
@@ -21,7 +21,7 @@ pnpm install
 pnpm start
 ```
 
-Open http://127.0.0.1:8080 and paste a public repository URL, or open the bundled sample from the landing page.
+Open http://127.0.0.1:8080 and paste a public repository URL. Set `AGENTGUARD_ENABLE_DEMO=1` before start when you want the sample report on the landing page.
 
 Install the scanners when you want more than a skipped-engine report:
 
@@ -40,7 +40,7 @@ On the scan form, open **Bring your own keys** and paste a key from the xAI cons
 
 The browser sends the key only in the `X-AgentGuard-XAI-Key` request header for that one `POST /api/scans`. The field is a password input with `autocomplete="off"` and `spellcheck="false"`. **Clear key** empties the field in the browser and does not contact the server. The page also clears the field when the request is sent. The page does not write the key to `localStorage`, `sessionStorage`, or cookies.
 
-The server keeps the key in memory for that run. A `finally` block drops the reference when the run finishes, fails, the browser disconnects, or hits a cap. Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. A rejected, rate-limited, or unfinished xAI call still saves the report and uses the built-in explanation. The page says so. The key is not in that sentence.
+The server keeps the key in memory for that run. A `finally` block drops the reference when the run finishes, fails, the browser disconnects, or hits a cap. Our application does not write it to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. A rejected, rate-limited, or unfinished xAI call still saves the report and uses the built-in explanation. The page says so. The key is not in that sentence.
 
 A keyed scan requires the acknowledgement checkbox. The browser will not send a key until that box is ticked, and `POST /api/scans` rejects a keyed request whose JSON body does not set `byokRiskAccepted` to `true`. Use a temporary, restricted, low-balance key and revoke it after the scan, or run the tool locally.
 
@@ -77,7 +77,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   agentguard-report
 ```
 
-The image writes SQLite reports under `/data` and the Trivy cache under `/var/lib/agentguard/trivy`. Those paths, and `/tmp` for clone work, need the tmpfs mounts above when the root filesystem is read-only. The sizes leave room for a 50 MB checkout plus Git metadata, and for the Trivy database written at startup. Open http://127.0.0.1:8080.
+The image keeps the Trivy cache under `/var/lib/agentguard/trivy`. `/data` remains available for that cache when `AGENTGUARD_DATA` points there. Those paths, and `/tmp` for clone work, need the tmpfs mounts above when the root filesystem is read-only. The sizes leave room for a 50 MB checkout plus Git metadata, and for the Trivy database written at startup. User reports stay in process memory. Open http://127.0.0.1:8080.
 
 Practices:
 
@@ -114,7 +114,7 @@ SARIF or JSON ── normalizer (dedupe) ── OWASP tags ── Grok or fallba
 optional challenge pass ── advisory verdict beside each finding
         │
         ▼
-SQLite report ── /report/<id>
+in-memory session report ── /report/<id>
 ```
 
 `ScannerPlugin` is the only way an engine enters the process. `runIsolated` spawns the binary with `shell: false`, a timeout, an output cap, Linux `prlimit` when it is present, and an environment that does not include API keys. A missing binary becomes `skipped` on that engine. The rest of the scan still finishes.
@@ -134,13 +134,13 @@ Trivy uses `TRIVY_CACHE_DIR`. The server refreshes that vulnerability database o
 
 Findings that share a file, a starting line, and the same primary OWASP Top 10 and LLM categories become one card. The card keeps every engine and rule id. Every finding is tagged with OWASP Top 10 2021, OWASP LLM Top 10 2025, and OWASP MCP Top 10 2025.
 
-Reports are rows in a SQLite file, `data/reports.db` unless `AGENTGUARD_DATA` is set. Export the same row as JSON or SARIF from the report page.
+User reports stay in process memory for the owning session and expire after 30 minutes of idle time. **Clear** deletes the session report. Export JSON or SARIF from the report page in that same browser session. The sample report is public only when `AGENTGUARD_ENABLE_DEMO=1`.
 
 ## How this differs from cfgaudit
 
 [cfgaudit](https://github.com/cfgaudit/cfgaudit) is an offline CLI, a Docker image, and a GitHub Action. Its site, [cfgaudit.github.io](https://cfgaudit.github.io/), is documentation. It does not host a scanner.
 
-AgentGuard Report runs that same cfgaudit binary as one engine. The other engines cover GitHub Actions, shell, dependencies, IaC, secrets, and code-level sinks, including model-output sinks. You do not install the stack to ask for a report. The permalink stays on `owner--repo`. The OWASP tags are one vocabulary across engines. Each card has a plain-English impact and a suggested fix, from Grok when `XAI_API_KEY` is set and from the rule text otherwise.
+AgentGuard Report runs that same cfgaudit binary as one engine. The other engines cover GitHub Actions, shell, dependencies, IaC, secrets, and code-level sinks, including model-output sinks. You do not install the stack to ask for a report. The report URL stays on `owner--repo` for the browser session that owns the cookie. The OWASP tags are one vocabulary across engines. Each card has a plain-English impact and a suggested fix, from Grok when `XAI_API_KEY` is set and from the rule text otherwise.
 
 ## Rules
 
@@ -155,9 +155,9 @@ pnpm test
 pnpm test:e2e
 ```
 
-`pnpm test:e2e` starts the app and clicks through the landing page and the sample report in Chromium. Install the scanner binaries first so the sample report has findings. The first run also installs the Playwright browser with `pnpm exec playwright install chromium`.
+`pnpm test:e2e` starts the app with `AGENTGUARD_ENABLE_DEMO=1` and clicks through the landing page and the sample report in Chromium. Install the scanner binaries first so the sample report has findings. The first run also installs the Playwright browser with `pnpm exec playwright install chromium`.
 
-`AGENTGUARD_REQUIRE_ENGINES=1 pnpm test` fails when a v1 binary is missing. The planted tree is `fixtures/planted-agent`. It includes a `.cfgaudit.yml` that tries to disable rules. The fixture test expects cfgaudit to report them anyway.
+`AGENTGUARD_REQUIRE_ENGINES=1 pnpm test` fails when a v1 binary is missing. The planted tree is generated into a temporary directory at runtime. It includes a `.cfgaudit.yml` that tries to disable rules. The fixture test expects cfgaudit to report them anyway.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the plugin steps.
 

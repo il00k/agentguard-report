@@ -89,7 +89,7 @@ export function byokCopy(caps: ByokCaps = BYOK_CAPS): { how: string; scope: stri
   return {
     how: "Paste an xAI API key from the xAI console when you want Grok to write this scan. The field is optional. Leave it blank and the scan uses the server key when one is set, or the built-in explanation. A challenge key and a fix key are also optional, and they use the same acknowledgement.",
     scope: "Each key lasts for this run only. The server uses the xAI key for this scan's Grok explanations, the challenge key for the false-positive review, and the fix key for candidate patches. The next scan does not receive them.",
-    wipe: `The server holds the key in memory for this run and drops that reference in a finally block when the run finishes, fails, or hits a cap. Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. This browser does not put it in localStorage, sessionStorage, or cookies, and the field is cleared when the request is sent. ${byokCapSentence(caps)}`,
+    wipe: `The server holds the key in memory for this run and drops that reference in a finally block when the run finishes, fails, or hits a cap. Our application does not write it to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. This browser does not put it in localStorage, sessionStorage, or cookies, and the field is cleared when the request is sent. ${byokCapSentence(caps)}`,
   };
 }
 
@@ -122,7 +122,7 @@ export const BYOK_CHECKBOX_LABEL =
   "I am using a temporary restricted key, and I will revoke it after this scan.";
 
 export const BYOK_DISCLAIMER =
-  "Use a temporary, restricted, low-balance key and revoke it after this scan, or run the tool locally. Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure.";
+  "Use a temporary, restricted, low-balance key and revoke it after this scan, or run the tool locally. Our application does not write it to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure.";
 
 export const BYOK_CLEAR_HELP =
   "Clear key empties the key field in this browser. It does not contact the server. The field is also cleared when a scan request is sent. If a scan is already running, the server holds that key in memory until the run finishes, fails, the browser disconnects, or a cap hits, then drops that copy.";
@@ -133,7 +133,7 @@ export const BYOK_LOCAL_BODY =
   "If you don't want to trust a hosted service with your key, run AgentGuard on your own machine.";
 
 export const BYOK_LOG_QUALIFIER =
-  "Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure.";
+  "Our application does not write it to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure.";
 
 export function byokRateMessage(caps: ByokCaps = BYOK_CAPS): string {
   const hours = Math.round(caps.ipWindowMs / 3_600_000);

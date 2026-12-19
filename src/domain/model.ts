@@ -138,14 +138,6 @@ export type Report = {
   remediationTarget?: "claude-opus-5-5" | "codex";
 };
 
-export type ReportSummary = {
-  id: ReportId;
-  source: ReportSource;
-  scannedAt: string;
-  risk: Risk;
-  findingCount: number;
-};
-
 export type RawFinding = {
   engine: EngineId;
   ruleId: string;

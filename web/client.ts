@@ -98,6 +98,7 @@ async function copyText(button: HTMLButtonElement, value: string, idle: string):
 
 const BYOK_NOTE_KEY = "agentguard-grok-note";
 const CHALLENGE_NOTE_KEY = "agentguard-challenge-note";
+const SAMPLE_REPORT_ID = ".sample--planted-agent";
 
 function rememberByokNote(note: string | undefined, secret: string | undefined): void {
   if (note === undefined || !isByokNote(note)) {
@@ -191,6 +192,62 @@ function selectedValue(selector: string): string {
   return field instanceof HTMLSelectElement ? field.value : "";
 }
 
+async function revealSampleLinks(): Promise<void> {
+  try {
+    const response = await fetch("/api/health");
+    const body: unknown = await response.json();
+    if (!isRecord(body) || body.demoEnabled !== true) {
+      return;
+    }
+    const links = document.querySelectorAll("[data-sample-link]");
+    for (let index = 0; index < links.length; index += 1) {
+      const node = links.item(index);
+      if (node instanceof HTMLElement) {
+        node.hidden = false;
+      }
+    }
+  } catch {
+    // Sample links stay hidden when health is unavailable.
+  }
+}
+
+function dropSessionState(): void {
+  sessionStorage.removeItem(BYOK_NOTE_KEY);
+  sessionStorage.removeItem(CHALLENGE_NOTE_KEY);
+  const reviewKeys: string[] = [];
+  for (let index = 0; index < sessionStorage.length; index += 1) {
+    const key = sessionStorage.key(index);
+    if (key !== null && key.startsWith("agentguard-review:")) {
+      reviewKeys.push(key);
+    }
+  }
+  for (const key of reviewKeys) {
+    sessionStorage.removeItem(key);
+  }
+}
+
+let scanAbort: AbortController | undefined;
+let scanGeneration = 0;
+
+async function deleteCurrentSession(): Promise<boolean> {
+  dropSessionState();
+  try {
+    const response = await fetch("/api/session", { method: "DELETE" });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function deleteOwnedReport(id: string): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/reports/${encodeURIComponent(id)}`, { method: "DELETE" });
+    return response.ok || response.status === 404;
+  } catch {
+    return false;
+  }
+}
+
 function wireByok(): void {
   const copy = byokCopy();
   const how = document.querySelector("#byok-how");
@@ -208,6 +265,47 @@ function wireByok(): void {
   clearField("#byok-clear", "#xai-key");
   clearField("#challenge-clear", "#challenge-key");
   clearField("#fix-clear", "#fix-key");
+}
+
+function wireScanClear(): void {
+  const clear = document.querySelector("#scan-clear");
+  const scan = document.querySelector("#scan-button");
+  const input = document.querySelector("#repo-url");
+  const status = document.querySelector("#scan-status");
+  const error = document.querySelector("#scan-error");
+  if (
+    !(clear instanceof HTMLButtonElement) ||
+    !(scan instanceof HTMLButtonElement) ||
+    !(input instanceof HTMLInputElement) ||
+    !(status instanceof HTMLElement) ||
+    !(error instanceof HTMLElement)
+  ) {
+    return;
+  }
+  clear.addEventListener("click", () => {
+    input.value = "";
+    wipeFields();
+    const confirm = document.querySelector("#byok-confirm");
+    if (confirm instanceof HTMLInputElement) {
+      confirm.checked = false;
+    }
+    status.textContent = "";
+    error.textContent = "";
+    scanGeneration += 1;
+    scanAbort?.abort();
+    scanAbort = undefined;
+    scan.disabled = false;
+    input.disabled = false;
+    const generation = scanGeneration;
+    void deleteCurrentSession().then((cleared) => {
+      if (generation !== scanGeneration) {
+        return;
+      }
+      if (!cleared) {
+        error.textContent = "The session report could not be deleted.";
+      }
+    });
+  });
 }
 
 function wireForm(): void {
@@ -238,6 +336,11 @@ function wireForm(): void {
     status.textContent = "Scanning. This page stays here until the report is ready.";
     button.disabled = true;
     input.disabled = true;
+    scanAbort?.abort();
+    const abort = new AbortController();
+    scanAbort = abort;
+    scanGeneration += 1;
+    const generation = scanGeneration;
     void (async () => {
       const secrets: string[] = [];
       const headers: Record<string, string> = { "content-type": "application/json" };
@@ -278,8 +381,12 @@ function wireForm(): void {
           method: "POST",
           headers,
           body: JSON.stringify(payload),
+          signal: abort.signal,
         });
         const body: unknown = await response.json();
+        if (generation !== scanGeneration) {
+          return;
+        }
         const note = isRecord(body) && typeof body.grokNote === "string" ? body.grokNote : undefined;
         const challengeNote = isRecord(body) && typeof body.challengeNote === "string" ? body.challengeNote : undefined;
         if (!response.ok) {
@@ -296,6 +403,9 @@ function wireForm(): void {
         rememberChallengeNote(challengeNote, secrets);
         window.location.assign(`/report/${body.id}`);
       } catch (reason: unknown) {
+        if (generation !== scanGeneration || abort.signal.aborted) {
+          return;
+        }
         let message = reason instanceof Error ? reason.message : "The scan did not finish.";
         if (secrets.some((secret) => message.includes(secret))) {
           message = "The scan did not finish.";
@@ -310,6 +420,9 @@ function wireForm(): void {
         delete headers[FIX_HEADER];
         secrets.length = 0;
         wipeFields();
+        if (scanAbort === abort) {
+          scanAbort = undefined;
+        }
       }
     })();
   });
@@ -389,6 +502,28 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
   sarif.href = `/api/reports/${report.id}/export.sarif`;
   const secondary = el("div", "secondary-tools");
   secondary.append(share, json, sarif);
+  const sample = report.source.kind === "fixture" || report.id === SAMPLE_REPORT_ID;
+  if (!sample) {
+    const clear = el("button", "quiet", "Clear");
+    clear.type = "button";
+    clear.addEventListener("click", () => {
+      void (async () => {
+        const cleared = await deleteOwnedReport(report.id);
+        if (!cleared) {
+          const error = document.querySelector("#report-error");
+          if (error instanceof HTMLElement) {
+            error.textContent = "The session report could not be deleted.";
+          }
+          return;
+        }
+        root.replaceChildren();
+        dropSessionState();
+        window.location.replace("/");
+      })();
+    });
+    secondary.append(clear);
+    intro.append(el("p", "status", "This report URL works only in the browser session that owns it."));
+  }
   tools.append(copyAll, secondary);
   action.append(intro, tools);
   root.append(action);
@@ -680,9 +815,11 @@ async function loadReport(): Promise<void> {
   }
 }
 
+void revealSampleLinks();
 if (window.location.pathname === "/") {
   wireByok();
   wireForm();
+  wireScanClear();
 } else if (window.location.pathname.startsWith("/report/")) {
   void loadReport();
 }

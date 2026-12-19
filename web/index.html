@@ -13,7 +13,7 @@
       <div class="frame bar">
         <a class="mark" href="/">AgentGuard Report</a>
         <nav class="nav" aria-label="Site">
-          <a href="/report/.sample--planted-agent">Sample report</a>
+          <a data-sample-link hidden href="/report/.sample--planted-agent">Sample report</a>
           <a href="https://github.com/il00k/agentguard-report">GitHub</a>
         </nav>
       </div>
@@ -27,6 +27,7 @@
           <div class="url-row">
             <input id="repo-url" name="url" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://github.com/owner/repo" required />
             <button id="scan-button" type="submit">Scan repository</button>
+            <button id="scan-clear" class="quiet" type="button">Clear</button>
           </div>
           <p id="scan-status" class="status" role="status"></p>
           <p id="scan-error" class="error" role="alert"></p>
@@ -78,14 +79,14 @@
               <input id="byok-confirm" type="checkbox" />
               <span>I am using a temporary restricted key, and I will revoke it after this scan.</span>
             </label>
-            <p class="byok-disclaimer" id="byok-disclaimer">Use a temporary, restricted, low-balance key and revoke it after this scan, or run the tool locally. Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure.</p>
+            <p class="byok-disclaimer" id="byok-disclaimer">Use a temporary, restricted, low-balance key and revoke it after this scan, or run the tool locally. Our application does not write it to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure.</p>
             <div class="byok-local" id="byok-local">
               <p><strong>Safest option: run it yourself</strong></p>
               <p>If you don't want to trust a hosted service with your key, run AgentGuard on your own machine. <a href="https://github.com/il00k/agentguard-report#run-it-yourself">Local-run instructions</a></p>
             </div>
           </div>
         </details>
-        <p class="secondary"><a class="sample-cta" id="sample-link" href="/report/.sample--planted-agent">Open the sample report</a></p>
+        <p class="secondary"><a class="sample-cta" id="sample-link" data-sample-link hidden href="/report/.sample--planted-agent">Open the sample report</a></p>
       </section>
       <section class="checks">
         <h2>What a scan checks</h2>
@@ -111,7 +112,7 @@
             <p>Scripts Shellcheck can read, up to the scan cap.</p>
           </li>
         </ul>
-        <p class="aside">cfgaudit remains an offline CLI. This app runs that binary with the other scanners, stores a permalink, and writes a fix prompt for each finding.</p>
+        <p class="aside">cfgaudit remains an offline CLI. This app runs that binary with the other scanners, keeps the report in this browser session, and writes a fix prompt for each finding.</p>
       </section>
     </main>
     <script type="module" src="/assets/client.js"></script>

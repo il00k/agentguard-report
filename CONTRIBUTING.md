@@ -13,7 +13,7 @@ pnpm test:e2e
 pnpm start
 ```
 
-`pnpm test:e2e` is the Playwright click-through. It needs the scanner binaries, because it opens the sample report those binaries produce. Install Chromium once with `pnpm exec playwright install chromium`.
+`pnpm test:e2e` is the Playwright click-through. It starts the app with `AGENTGUARD_ENABLE_DEMO=1` and needs the scanner binaries, because it opens the sample report those binaries produce. Install Chromium once with `pnpm exec playwright install chromium`.
 
 `pnpm start` listens on port 8080. Open http://127.0.0.1:8080.
 
@@ -25,7 +25,7 @@ export PATH="${HOME}/.local/bin:${PATH}"
 AGENTGUARD_REQUIRE_ENGINES=1 pnpm test
 ```
 
-The script checks SHA-256 digests for cfgaudit 1.24.0, zizmor 1.33.1, actionlint 1.7.12, Opengrep 2.1.0, and Trivy 0.77.0. `shellcheck` comes from the OS package manager. Set `XAI_API_KEY` when you want Grok explanations. Without it, each finding uses the deterministic explanation. A visitor can pass a key for one scan in the `X-AgentGuard-XAI-Key` header. A challenge key uses `X-AgentGuard-Challenge-Key`, and a fix key uses `X-AgentGuard-Fix-Key`. Our application does not write that key to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. See [SECURITY.md](SECURITY.md).
+The script checks SHA-256 digests for cfgaudit 1.24.0, zizmor 1.33.1, actionlint 1.7.12, Opengrep 2.1.0, and Trivy 0.77.0. `shellcheck` comes from the OS package manager. Set `XAI_API_KEY` when you want Grok explanations. Without it, each finding uses the deterministic explanation. A visitor can pass a key for one scan in the `X-AgentGuard-XAI-Key` header. A challenge key uses `X-AgentGuard-Challenge-Key`, and a fix key uses `X-AgentGuard-Fix-Key`. Our application does not write that key to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. See [SECURITY.md](SECURITY.md).
 
 ## Add a scanner
 
@@ -34,7 +34,7 @@ The script checks SHA-256 digests for cfgaudit 1.24.0, zizmor 1.33.1, actionlint
 3. Parse JSON or SARIF into `RawFinding` values.
 4. Register the plugin in `src/scanners/registry.ts`.
 5. Map its rule ids in `src/domain/owasp.ts` when the default engine tags are too coarse.
-6. Add a planted file under `fixtures/planted-agent/` and assert the rule id in `test/fixture-scan.test.ts`.
+6. Add a planted file to the runtime generator in `src/scan/fixture.ts` and assert the rule id in `test/fixture-scan.test.ts`.
 
 Bandit and gosec fit this shape. They do not need a change to the normalizer, the store, or the report page.
 
@@ -44,4 +44,4 @@ Put an original rule in `rules/agentguard.yml`. Give it `agentguard-top10`, `age
 
 ## Reports
 
-A GitHub scan is stored at `owner--repo`. Scanning the same repository again replaces that row. The sample fixture uses `.sample--planted-agent`, which cannot collide with a GitHub owner.
+A GitHub scan is kept in the owning browser session at `owner--repo`. Scanning again in that browser replaces the previous session report. **Clear** deletes it. The sample fixture uses `.sample--planted-agent`, which cannot collide with a GitHub owner, and it is seeded only when `AGENTGUARD_ENABLE_DEMO=1`.

@@ -98,7 +98,7 @@ type Harness = {
 async function harness(execute?: (input: ScanExecution) => Promise<Report>): Promise<Harness> {
   resetInflight();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-challenge-"));
-  const store = openStore(path.join(dir, "reports.db"));
+  const store = openStore();
   const calls: ScanExecution[] = [];
   const server = createApp({
     store,
@@ -207,14 +207,25 @@ test("a challenge key is header-only, requires acknowledgement, and never lands 
     assert.equal(response.status, 200);
     assert.equal(text.includes(CHALLENGE_KEY), false);
     assert.equal(text.includes(FIX_KEY), false);
-    const saved = app.store.get(sampleReport().id);
+    const cookie = response.headers.getSetCookie().find((item) => item.startsWith("agentguard_session="))?.split(";")[0];
+    assert.ok(cookie);
+    const token = cookie.slice("agentguard_session=".length);
+    const saved = app.store.readSession(token, sampleReport().id);
     assert.equal(saved?.findings.length, 1);
     assert.equal(saved?.findings[0]?.challenge?.verdict, "likely_false_positive");
     assert.equal(JSON.stringify(saved).includes(CHALLENGE_KEY), false);
-    const exported = await fetch(`http://127.0.0.1:${String(app.port)}/api/reports/${sampleReport().id}/export.json`);
+    const unauth = await fetch(`http://127.0.0.1:${String(app.port)}/api/reports/${sampleReport().id}/export.json`);
+    assert.equal(unauth.status, 404);
+    const exported = await fetch(`http://127.0.0.1:${String(app.port)}/api/reports/${sampleReport().id}/export.json`, {
+      headers: { cookie },
+    });
     const exportedText = await exported.text();
+    assert.equal(exported.status, 200);
     assert.match(exportedText, /likely_false_positive/);
-    const sarif = await fetch(`http://127.0.0.1:${String(app.port)}/api/reports/${sampleReport().id}/export.sarif`);
+    const sarif = await fetch(`http://127.0.0.1:${String(app.port)}/api/reports/${sampleReport().id}/export.sarif`, {
+      headers: { cookie },
+    });
+    assert.equal(sarif.status, 200);
     assert.match(await sarif.text(), /likely_false_positive/);
     assert.equal(containsSecret(app.dir, CHALLENGE_KEY), false);
     assert.equal(containsSecret(app.dir, FIX_KEY), false);

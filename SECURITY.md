@@ -22,7 +22,7 @@ A challenge key is accepted only in `X-AgentGuard-Challenge-Key`. A fix key is a
 
 The process copies the header into a lease, then deletes it from the request headers. The lease is released in a `finally` block when the run finishes, the client disconnects, the run fails, or a cap hits. **Clear key** on the scan form only empties the browser field. It does not send a request and does not release a key already held for a running scan. Scanner subprocesses do not receive the key. `XAI_API_KEY` from the server environment is a different value and is not passed to those processes either.
 
-Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. Model text that echoes the key is replaced with `[redacted]` before it is saved. Error objects are scrubbed before they are logged or sent to Sentry. Request logging in this process does not print headers. If `SENTRY_DSN` is set, Sentry events redact `x-agentguard-xai-key`, `x-agentguard-challenge-key`, `x-agentguard-fix-key`, `x-api-key`, `x-goog-api-key`, and `Authorization`. A 401 or 403 from xAI, a 429, or a failed call keeps the static-analysis report and fills the explanation from the built-in text. The client shows a fixed sentence. That sentence does not include the key.
+Our application does not write it to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. Model text that echoes the key is replaced with `[redacted]` before it is saved. Error objects are scrubbed before they are logged or sent to Sentry. Request logging in this process does not print headers. If `SENTRY_DSN` is set, Sentry events redact `x-agentguard-xai-key`, `x-agentguard-challenge-key`, `x-agentguard-fix-key`, `x-api-key`, `x-goog-api-key`, and `Authorization`. A 401 or 403 from xAI, a 429, or a failed call keeps the static-analysis report and fills the explanation from the built-in text. The client shows a fixed sentence. That sentence does not include the key.
 
 ## Challenge pass
 
@@ -35,6 +35,8 @@ The key is not placed in a Grok prompt, a queue payload, a background job argume
 A keyed request must include `"byokRiskAccepted": true` in the JSON body. The scan form requires the matching acknowledgement checkbox before it will send a key. Use a temporary, restricted, low-balance key and revoke it after the scan, or run the tool locally.
 
 `/api/*` responses send `Cache-Control: no-store`. Every response sends `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The Content-Security-Policy stays limited to this origin. The page loads no third-party scripts.
+
+A successful scan stores the report in process memory and sets an `agentguard_session` cookie (`HttpOnly; SameSite=Strict; Path=/`). The report URL is readable only with that cookie. `GET /api/reports` returns 404. **Clear** deletes the session report. Idle sessions expire after 30 minutes. The optional sample report is public only when `AGENTGUARD_ENABLE_DEMO=1`.
 
 A run stops at 120 seconds. The Grok call stops at 20 seconds. The server sends at most 8 findings in 1 Grok request. One address can start 4 of these scans in 1 hour.
 

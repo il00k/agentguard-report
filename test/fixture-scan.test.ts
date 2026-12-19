@@ -11,9 +11,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const requireEngines = process.env.AGENTGUARD_REQUIRE_ENGINES === "1";
 
 test("fixture scan covers planted agent, CI, code, dependency, and shell issues", { timeout: 180_000 }, async () => {
-  const committedLock = path.join(root, "fixtures", "planted-agent", "package-lock.json");
-  assert.equal(fs.existsSync(committedLock), false);
-  const planted = await materializePlantedFixture(root);
+  assert.equal(fs.existsSync(path.join(root, "fixtures", "planted-agent")), false);
+  const planted = await materializePlantedFixture();
   const report = await scanDirectory({
     repoDir: planted.dir,
     source: { kind: "fixture", name: "planted-agent" },

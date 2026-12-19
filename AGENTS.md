@@ -6,7 +6,7 @@ Claude Code enforces that opt-out with `.claude/settings.json`, which denies `Sk
 
 ## What this repository is
 
-A small TypeScript server. A visitor pastes a public GitHub URL. The server clones it read-only, runs each scanner as its own process, and stores one report per repository.
+A small TypeScript server. A visitor pastes a public GitHub URL. The server clones it read-only, runs each scanner as its own process, and keeps the report in the owning browser session.
 
 Add a scanner by implementing `ScannerPlugin` in `src/scanners/` and registering it in `src/scanners/registry.ts`. The plugin runs a binary, parses JSON or SARIF, and returns `RawFinding` values. Normalization, OWASP tags, and explanations stay outside the plugin.
 
