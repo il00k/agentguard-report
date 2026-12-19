@@ -288,9 +288,12 @@ async function scanUrl(
   if (id === undefined) {
     throw new FetchError("That repository name is not accepted.");
   }
+  if (args.signal?.aborted) {
+    throw new ByokRunCanceled();
+  }
   if (args.byok === undefined) {
     const existing = inflight.get(id);
-    if (existing) {
+    if (existing && !existing.controller.signal.aborted) {
       existing.waiters += 1;
       let left = false;
       const leave = (): void => {
@@ -301,9 +304,16 @@ async function scanUrl(
         existing.waiters -= 1;
         if (existing.waiters <= 0) {
           existing.controller.abort();
+          if (inflight.get(id) === existing) {
+            inflight.delete(id);
+          }
         }
       };
-      args.signal?.addEventListener("abort", leave, { once: true });
+      if (args.signal?.aborted) {
+        leave();
+      } else {
+        args.signal?.addEventListener("abort", leave, { once: true });
+      }
       try {
         return await existing.promise;
       } finally {
@@ -337,7 +347,7 @@ async function scanUrl(
     onGrok: args.onGrok,
   }).finally(() => {
     activeScans -= 1;
-    if (args.byok === undefined) {
+    if (args.byok === undefined && inflight.get(id)?.promise === pending) {
       inflight.delete(id);
     }
   });
@@ -353,9 +363,16 @@ async function scanUrl(
       entry.waiters -= 1;
       if (entry.waiters <= 0) {
         entry.controller.abort();
+        if (inflight.get(id) === entry) {
+          inflight.delete(id);
+        }
       }
     };
-    args.signal?.addEventListener("abort", leave, { once: true });
+    if (args.signal?.aborted) {
+      leave();
+    } else {
+      args.signal?.addEventListener("abort", leave, { once: true });
+    }
     try {
       return await pending;
     } finally {
@@ -556,9 +573,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         sendJson(res, 400, { error: byokConfirmMessage() }, pathname);
         return;
       }
-      if (lease && (controller.signal.aborted || res.closed)) {
+      if (clientGone || controller.signal.aborted || (lease && res.closed)) {
         onClose();
-        if (!res.headersSent) {
+        if (lease && !res.headersSent) {
           sendJson(res, 408, { error: byokTimeoutMessage() }, pathname);
         }
         return;

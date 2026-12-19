@@ -586,6 +586,68 @@ test("a disconnected scan does not save a session or keep the scan slot", { time
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("a retry does not join a scan that was already canceled", { timeout: 10_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-rejoin-"));
+  const store = openStore();
+  const report = userReport();
+  let release: (() => void) | undefined;
+  let started = 0;
+  const server = createApp({
+    store,
+    rulesDir: dir,
+    trivyCacheDir: dir,
+    webDir: path.join(root, "web"),
+    maxConcurrentScans: 2,
+    executeScan: (execution) => {
+      started += 1;
+      if (started > 1) {
+        return Promise.resolve(report);
+      }
+      return new Promise((resolve, reject) => {
+        release = () => resolve(report);
+        execution.signal?.addEventListener("abort", () => {
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        });
+      });
+    },
+  });
+  const port = await listen(server);
+  const body = JSON.stringify({ url: "https://github.com/octocat/hello-world" });
+  await new Promise<void>((resolve, reject) => {
+    const request = http.request({
+      host: "127.0.0.1",
+      port,
+      path: "/api/scans",
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body),
+      },
+    });
+    request.on("error", () => resolve());
+    request.on("close", () => resolve());
+    request.end(body);
+    const timer = setTimeout(() => reject(new Error("scan did not start")), 2_000);
+    const wait = setInterval(() => {
+      if (started === 1) {
+        clearInterval(wait);
+        clearTimeout(timer);
+        request.destroy();
+      }
+    }, 10);
+  });
+  const retry = await fetch(`http://127.0.0.1:${String(port)}/api/scans`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+  assert.equal(retry.status, 200);
+  release?.();
+  await closeServer(server);
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("the session store evicts the oldest report when the cap is reached", () => {
   const store = openStore();
   const report = userReport();
