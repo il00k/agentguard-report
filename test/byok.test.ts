@@ -507,7 +507,7 @@ test("the run cap stops the response and does not save a late report", async () 
     });
     const text = await response.text();
     assert.equal(response.status, 408);
-    assert.equal(text, JSON.stringify({ error: byokTimeoutMessage() }));
+    assert.equal(text, JSON.stringify({ error: byokTimeoutMessage(40) }));
     assert.ok(Date.now() - started < 1_000);
     assert.equal(lease?.read(), undefined);
     await new Promise((resolve) => setTimeout(resolve, 300));

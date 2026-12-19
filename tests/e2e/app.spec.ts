@@ -82,6 +82,9 @@ async function exerciseByok(page: Page): Promise<void> {
   await expect(details).toBeVisible();
   await expect(page.getByLabel("xAI API key")).toBeHidden();
   await details.locator("summary").click();
+  await expect(page.getByLabel("Challenge model")).toBeVisible();
+  await expect(page.getByLabel("Challenge model")).toHaveValue("openai");
+  await expect(page.getByLabel("Remediation target")).toHaveValue("claude-opus-5-5");
   const field = page.getByLabel("xAI API key");
   await expect(field).toBeVisible();
   await expect(field).toHaveAttribute("type", "password");
@@ -134,6 +137,7 @@ async function exerciseByok(page: Page): Promise<void> {
   expect(request.url()).not.toContain("apiKey");
   expect(request.postData() ?? "").not.toContain(VISITOR_KEY);
   expect(request.headers()["x-agentguard-xai-key"]).toBe(VISITOR_KEY);
+  expect(request.postData() ?? "").toContain("remediationTarget");
   const response = await responsePromise;
   expect(await response.text()).not.toContain(VISITOR_KEY);
   await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
@@ -251,6 +255,46 @@ test.describe("desktop", () => {
     expect(body.runs?.length).toBeGreaterThan(0);
   });
 
+  test("challenge verdicts stay beside the finding and Confirm or Dismiss is reversible", async ({ page }) => {
+    await page.route("**/api/reports/.sample--planted-agent", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as {
+        findings: Array<Record<string, unknown>>;
+        challenge?: unknown;
+      };
+      const first = body.findings[0];
+      if (first) {
+        first.challenge = {
+          verdict: "likely_false_positive",
+          confidence: "high",
+          evidence: [{ path: String(first.path ?? "src/agent.ts"), line: Number(first.startLine ?? 1), quote: "fixture helper" }],
+          rationale: "The snippet is a planted test helper, not a live secret.",
+          model: "gpt-6.2-sol",
+        };
+      }
+      body.challenge = { provider: "openai", model: "gpt-6.2-sol", outcome: "ok" };
+      await route.fulfill({ response, json: body });
+    });
+    await openSample(page);
+    const card = page.locator("article.finding").first();
+    await expect(card.getByText("Likely false positive")).toBeVisible();
+    await expect(card.getByText("high confidence · gpt-6.2-sol")).toBeVisible();
+    await expect(card.getByText("The snippet is a planted test helper, not a live secret.")).toBeVisible();
+    await expect(card.locator(".scanner-finding")).toBeVisible();
+    const openBefore = await page.locator("article.finding").count();
+    expect(openBefore).toBeGreaterThan(0);
+    await card.getByRole("button", { name: "Confirm" }).click();
+    await expect(page.getByText(/1 confirmed/)).toBeVisible();
+    await page.locator("article.finding").first().getByRole("button", { name: "Dismiss" }).click();
+    await expect(page.locator("article.finding")).toHaveCount(openBefore - 1);
+    await page.getByLabel("Review").selectOption("dismissed");
+    await expect(page.locator("article.finding")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Restore" })).toBeVisible();
+    await page.getByRole("button", { name: "Restore" }).click();
+    await page.getByLabel("Review").selectOption("open");
+    await expect(page.locator("article.finding")).toHaveCount(openBefore);
+  });
+
   test("bring your own key stays masked, unstored, and out of the URL", async ({ page }) => {
     await exerciseByok(page);
     await page.goto("/");
@@ -278,7 +322,7 @@ test.describe("desktop", () => {
     const filterTops = await page.locator(".controls > *").evaluateAll((nodes) => {
       return nodes.map((node) => Math.round(node.getBoundingClientRect().top));
     });
-    expect(filterTops.length).toBe(4);
+    expect(filterTops.length).toBe(5);
     expect(Math.max(...filterTops) - Math.min(...filterTops)).toBeLessThanOrEqual(4);
   });
 });

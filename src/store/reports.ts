@@ -6,6 +6,10 @@ import {
   isEngineId,
   isReportId,
   isSeverity,
+  type CandidatePatch,
+  type ChallengeEvidence,
+  type ChallengePass,
+  type ChallengeVerdict,
   type EngineId,
   type EngineStatus,
   type Finding,
@@ -15,6 +19,12 @@ import {
   type Risk,
   type Severity,
 } from "../domain/model.ts";
+import {
+  isChallengeConfidence,
+  isChallengeProvider,
+  isChallengeVerdictKind,
+  isRemediationTarget,
+} from "../domain/challenge.ts";
 
 export const SESSION_IDLE_MS = 30 * 60 * 1000;
 export const MAX_SESSIONS = 64;
@@ -143,7 +153,98 @@ function parseFinding(value: unknown): Finding | undefined {
     snippet,
     owasp: { top10: owasp.top10, llm: owasp.llm, mcp: owasp.mcp },
     explanation: { source, impact, fix },
+    ...optionalChallenge(value.challenge),
+    ...optionalPatch(value.candidatePatch),
   };
+}
+
+function parseEvidence(value: unknown): ChallengeEvidence[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const evidence: ChallengeEvidence[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) {
+      return undefined;
+    }
+    const path = readString(item, "path");
+    const quote = readString(item, "quote");
+    if (path === undefined || quote === undefined || typeof item.line !== "number" || !Number.isInteger(item.line) || item.line < 1) {
+      return undefined;
+    }
+    evidence.push({ path, line: item.line, quote });
+  }
+  return evidence;
+}
+
+function parseChallenge(value: unknown): ChallengeVerdict | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const verdict = readString(value, "verdict");
+  const confidence = readString(value, "confidence");
+  const rationale = readString(value, "rationale");
+  const model = readString(value, "model");
+  const evidence = parseEvidence(value.evidence);
+  if (
+    verdict === undefined ||
+    !isChallengeVerdictKind(verdict) ||
+    confidence === undefined ||
+    !isChallengeConfidence(confidence) ||
+    rationale === undefined ||
+    model === undefined ||
+    evidence === undefined
+  ) {
+    return undefined;
+  }
+  return { verdict, confidence, evidence, rationale, model };
+}
+
+function optionalChallenge(value: unknown): { challenge?: ChallengeVerdict } {
+  if (value === undefined) {
+    return {};
+  }
+  const challenge = parseChallenge(value);
+  return challenge ? { challenge } : {};
+}
+
+function parsePatch(value: unknown): CandidatePatch | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const patch = readString(value, "patch");
+  const rationale = readString(value, "rationale");
+  const model = readString(value, "model");
+  if (patch === undefined || rationale === undefined || model === undefined) {
+    return undefined;
+  }
+  return { patch, rationale, model };
+}
+
+function optionalPatch(value: unknown): { candidatePatch?: CandidatePatch } {
+  if (value === undefined) {
+    return {};
+  }
+  const candidatePatch = parsePatch(value);
+  return candidatePatch ? { candidatePatch } : {};
+}
+
+function parseChallengePass(value: unknown): ChallengePass | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const provider = readString(value, "provider");
+  const model = readString(value, "model");
+  const outcome = readString(value, "outcome");
+  if (
+    provider === undefined ||
+    !isChallengeProvider(provider) ||
+    model === undefined ||
+    (outcome !== "ok" && outcome !== "rejected" && outcome !== "rate-limited" && outcome !== "unavailable" && outcome !== "capped")
+  ) {
+    return undefined;
+  }
+  return { provider, model, outcome };
 }
 
 function emptyCounts(): Record<Severity, number> {
@@ -207,7 +308,7 @@ export function parseReport(value: unknown): Report | undefined {
     findings.push(parsed);
   }
   const commitSha = value.commitSha === null ? null : readString(value, "commitSha") ?? null;
-  return {
+  const report: Report = {
     version: 1,
     id,
     source,
@@ -218,6 +319,15 @@ export function parseReport(value: unknown): Report | undefined {
     findings,
     omittedFindings: typeof value.omittedFindings === "number" ? value.omittedFindings : 0,
   };
+  const challenge = parseChallengePass(value.challenge);
+  if (challenge) {
+    report.challenge = challenge;
+  }
+  const remediationTarget = readString(value, "remediationTarget");
+  if (remediationTarget !== undefined && isRemediationTarget(remediationTarget)) {
+    report.remediationTarget = remediationTarget;
+  }
+  return report;
 }
 
 function tokenBuffer(tokenHex: string | undefined): Buffer | undefined {

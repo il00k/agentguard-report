@@ -73,6 +73,26 @@ export type Explanation = {
   fix: string;
 };
 
+export type ChallengeEvidence = {
+  path: string;
+  line: number;
+  quote: string;
+};
+
+export type ChallengeVerdict = {
+  verdict: "confirmed" | "likely_false_positive" | "uncertain";
+  confidence: "high" | "medium" | "low";
+  evidence: ChallengeEvidence[];
+  rationale: string;
+  model: string;
+};
+
+export type CandidatePatch = {
+  patch: string;
+  rationale: string;
+  model: string;
+};
+
 export type Finding = {
   id: string;
   engines: EngineId[];
@@ -86,6 +106,14 @@ export type Finding = {
   snippet: string;
   owasp: OwaspTags;
   explanation: Explanation;
+  challenge?: ChallengeVerdict;
+  candidatePatch?: CandidatePatch;
+};
+
+export type ChallengePass = {
+  provider: "openai" | "gemini";
+  model: string;
+  outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped";
 };
 
 export type RiskLabel = "critical" | "high" | "medium" | "low" | "clean";
@@ -106,6 +134,8 @@ export type Report = {
   engines: Record<EngineId, EngineStatus>;
   findings: Finding[];
   omittedFindings: number;
+  challenge?: ChallengePass;
+  remediationTarget?: "claude-opus-5-5" | "codex";
 };
 
 export type RawFinding = {

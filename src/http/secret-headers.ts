@@ -1,4 +1,11 @@
-const SECRET_HEADERS = new Set(["x-agentguard-xai-key", "authorization"]);
+const SECRET_HEADERS = new Set([
+  "x-agentguard-xai-key",
+  "x-agentguard-challenge-key",
+  "x-agentguard-fix-key",
+  "authorization",
+  "x-api-key",
+  "x-goog-api-key",
+]);
 
 export function isSecretHeader(name: string): boolean {
   return SECRET_HEADERS.has(name.toLowerCase());

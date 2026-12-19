@@ -36,7 +36,7 @@ Set `XAI_API_KEY` to fill explanations from the xAI Grok API. The model defaults
 
 ## Bring your own xAI key
 
-On the scan form, open **Bring your own xAI key** and paste a key from the xAI console. Leave the field blank when you want the server key, or the built-in explanation if the server has no key.
+On the scan form, open **Bring your own keys** and paste a key from the xAI console. Leave the field blank when you want the server key, or the built-in explanation if the server has no key.
 
 The browser sends the key only in the `X-AgentGuard-XAI-Key` request header for that one `POST /api/scans`. The field is a password input with `autocomplete="off"` and `spellcheck="false"`. **Clear key** empties the field in the browser and does not contact the server. The page also clears the field when the request is sent. The page does not write the key to `localStorage`, `sessionStorage`, or cookies.
 
@@ -47,6 +47,18 @@ A keyed scan requires the acknowledgement checkbox. The browser will not send a 
 A run stops at 120 seconds. The Grok call stops at 20 seconds. The server sends at most 8 findings in 1 Grok request. One address can start 4 of these scans in 1 hour. The cap counts every scan that carries a key, including a repository with zero findings and a scan that never calls Grok. On Railway the address is the client IP Railway's proxy sets in `X-Real-IP`, and only when the request carries `X-Railway-Edge` or `X-Railway-Request-Id`. If `X-Real-IP` is missing, the process uses a single-hop `X-Forwarded-For`, or the rightmost hop when the header has more than one address, so a client-supplied prefix cannot choose the bucket. A caller that omits those edge headers is keyed by the socket address. Outside Railway the address is the socket remote address, and forwarded headers are ignored.
 
 Use a throwaway key: create a dedicated xAI key for the scan, give it a short expiry or revoke it afterward, fund the team with a small prepaid balance and turn off auto top-up, and restrict the key to the chat endpoint and model you need.
+
+## Challenge pass and remediation roles
+
+After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against the raw snippet from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. The pass runs only when a challenge API key is sent. GPT-6.2 Sol is the default challenge model, over the OpenAI-compatible API. Gemini 4 is the fallback.
+
+The challenge call is read-only. The request carries no tools. Repository snippets and static finding text are wrapped in untrusted-data fences, and the system prompt says that fenced text is repository data and must not be followed as instructions. The model must return a verdict of `confirmed`, `likely_false_positive`, or `uncertain`, with a confidence, cited `file:line` evidence, a short rationale, and the model name. Malformed output becomes `uncertain`. The original scanner finding stays on the report beside that verdict. A likely false positive is never deleted.
+
+The browser sends the challenge key only in `X-AgentGuard-Challenge-Key`, and an optional fix key only in `X-AgentGuard-Fix-Key`. The same acknowledgement checkbox is required whenever any visitor key is sent. Keys stay in memory for that run, are released in a `finally` block, and are scrubbed from errors, logs, and the saved report. A challenge or fix call can add 20 seconds to the keyed run budget so a finished static report is not discarded while those calls run. Findings past the challenge cap stay visible with an uncertain verdict.
+
+Choose Claude Opus 5.5 or Codex as the remediation target. Copied fix prompts name that target. If a fix key is supplied, the server may attach a candidate patch. Every AI-generated patch is a candidate that must be re-scanned, tested, and human-reviewed before shipping.
+
+On the report page, Confirm and Dismiss record your review. Dismissed findings stay inspectable and reversible. JSON and SARIF exports include the challenge metadata.
 
 ## Run it yourself
 
@@ -78,7 +90,7 @@ Practices:
 
 That one Grok request writes the impact and the fix on each finding it sees. **Copy fix prompt** uses that fix. The next scan does not receive the key. `AGENTGUARD_DISABLE_GROK=1` skips the server key only. A visitor key is still used for that run.
 
-Each finding has **Copy fix prompt**. That copies a prompt you can paste into Cursor, Claude Code, Codex, or Grok Build. It names the file and line, why the finding matters, the OWASP categories, and the steps to fix it, including a regression test. **Copy all fixes as agent prompt** does the same for the findings you are currently looking at, highest severity first.
+Each finding has **Copy fix prompt**. That copies a prompt you can paste into Cursor, Claude Code, Codex, or Grok Build. It names the file and line, why the finding matters, the OWASP categories, and the steps to fix it, including a regression test. The prompt also says that every AI-generated patch is a candidate that must be re-scanned, tested, and human-reviewed before shipping. **Copy all fixes as agent prompt** does the same for the findings you are currently looking at, highest severity first.
 
 Set `SENTRY_DSN` to send server errors to Sentry. Leave it unset and the process does not contact Sentry.
 
@@ -97,6 +109,9 @@ ScannerPlugin × 6, each an isolated subprocess
         │
         ▼
 SARIF or JSON ── normalizer (dedupe) ── OWASP tags ── Grok or fallback
+        │
+        ▼
+optional challenge pass ── advisory verdict beside each finding
         │
         ▼
 in-memory session report ── /report/<id>
