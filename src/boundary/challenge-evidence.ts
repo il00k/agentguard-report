@@ -14,7 +14,7 @@ type LineRange = { from: number; to: number };
 
 type PackageRef = { name: string; version: string | undefined };
 
-const MAX_EVIDENCE_CHARS = 60_000;
+const MAX_EVIDENCE_CHARS = 120_000;
 const MAX_READ_BYTES = 50 * 1024 * 1024;
 const HEAD_LINES = 40;
 const FOCUS_LINES = 20;

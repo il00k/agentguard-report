@@ -59,8 +59,8 @@ After the six engines run and findings are normalized, an optional challenge pas
 The evidence depends on the file:
 
 - A code finding gets the same 12-line window as the report card.
-- A lockfile or dependency manifest, such as `pnpm-lock.yaml`, `package-lock.json`, `go.mod`, `go.sum`, `Cargo.lock`, or `requirements.txt`, is sent whole when its numbered lines fit in 60,000 characters. Trivy reports every dependency CVE at line 1, so a 12-line window shows only the lockfile header. A larger lockfile sends its first 40 lines and every block that names a package from the finding title or message. Blocks that show the flagged version go first.
-- A workflow under `.github/workflows/` or `.github/actions/` is sent whole under the same 60,000-character cap, so the model sees the trigger, the permissions, and each `uses:` line. A larger workflow keeps its first 40 lines, the finding lines, and every `on:`, `permissions:`, and `uses:` block, then fills the rest of the cap from the top of the file.
+- A lockfile or dependency manifest, such as `pnpm-lock.yaml`, `package-lock.json`, `go.mod`, `go.sum`, `Cargo.lock`, or `requirements.txt`, is sent whole when its numbered lines fit in 120,000 characters. Trivy reports every dependency CVE at line 1, so a 12-line window shows only the lockfile header. A larger lockfile sends its first 40 lines and every block that names a package from the finding title or message. Blocks that show the flagged version go first.
+- A workflow under `.github/workflows/` or `.github/actions/` is sent whole under the same 120,000-character cap, so the model sees the trigger, the permissions, and each `uses:` line. A larger workflow keeps its first 40 lines, the finding lines, and every `on:`, `permissions:`, and `uses:` block, then fills the rest of the cap from the top of the file.
 
 Files that look like secret stores stay withheld. A path that resolves outside the checkout is refused. Every excerpt is redacted before it is sent. The report card snippet stays at 12 lines.
 
@@ -160,7 +160,7 @@ AgentGuard Report runs that same cfgaudit binary as one engine. The other engine
 
 ## Rules
 
-`rules/agentguard.yml` is a starter pack written for this repository and covered by the MIT license. It is not `semgrep-rules` and it is not `opengrep-rules`. The pack looks for remote install scripts, `eval` and `exec`, shell injection, server-side request sinks, prompt-injection text in agent instruction files, and model output passed to a shell or `Function`.
+`rules/agentguard.yml` is a starter pack written for this repository and covered by the MIT license. It is not `semgrep-rules` and it is not `opengrep-rules`. The pack looks for remote install scripts, `eval` and `exec`, shell injection, server-side request sinks, prompt-injection text in agent instruction files, and model output passed to a shell or `Function`. `agentguard.js-ssrf-fetch` ignores a `fetch` URL whose literal prefix is a single `/` path on the same origin, including `` `/api/${encodeURIComponent(id)}` `` and `'/api/' + id`. It still flags a dynamic URL, an interpolated `https://` URL, and a protocol-relative `//` URL.
 
 `agentguard.js-ssrf-fetch` skips a `fetch` whose URL starts with a literal same-origin path, such as `` fetch(`/api/reports/${encodeURIComponent(id)}`) `` or `fetch('/api/' + id)`. A URL that starts with `//`, `/\`, `` `/${...}` ``, or `'/' + value` can reach another host, so the rule still flags it.
 

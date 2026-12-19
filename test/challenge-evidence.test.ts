@@ -10,7 +10,7 @@ import { normalizeFindings } from "../src/domain/normalize.ts";
 import { parseTrivy } from "../src/scanners/parsers.ts";
 
 const KEY = "challenge-fixture-key-0001";
-const EVIDENCE_CAP = 60_000;
+const EVIDENCE_CAP = 120_000;
 
 function tempRepo(files: Record<string, string>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-evidence-"));
@@ -119,6 +119,24 @@ test("a small lockfile is sent whole so a CVE past the header is visible, and th
     assert.match(evidence, /sha512-serovalhash/);
     assert.match(evidence, /cookie@0\.4\.0/);
     assert.doesNotMatch(evidence, /…/);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("a lockfile just over 60,000 numbered characters is still sent whole", () => {
+  const repoDir = tempRepo({ "pnpm-lock.yaml": pnpmLock(900) });
+  try {
+    const [finding] = trivyFindings(repoDir, "pnpm-lock.yaml", [
+      { pkg: "seroval", version: "1.0.4", id: "CVE-2024-0001", title: "seroval: prototype pollution" },
+    ]);
+    assert.ok(finding);
+    const numbered = contextForFinding(repoDir, finding);
+    assert.ok(numbered.length > 60_000, String(numbered.length));
+    assert.ok(numbered.length <= EVIDENCE_CAP, String(numbered.length));
+    assert.match(numbered, /seroval@1\.0\.4/);
+    assert.match(numbered, /filler-800@2\.0\.0/);
+    assert.doesNotMatch(numbered, /…/);
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
