@@ -46,7 +46,7 @@ export function syntheticSampleReport(): Report {
         confidence: "high",
         evidence: [{ path: "examples/handler.py", line: 4, quote: "eval(example_user_code)" }],
         rationale: "Synthetic example. The fake snippet calls eval on example input.",
-        model: "auto",
+        model: "grok-4-fast",
       },
     }),
     finding({
@@ -75,7 +75,7 @@ export function syntheticSampleReport(): Report {
         confidence: "medium",
         evidence: [{ path: "examples/settings.env", line: 2, quote: "EXAMPLE_TOKEN=fake-sample-token-0001" }],
         rationale: "Synthetic example. The value is labeled fake sample data.",
-        model: "auto",
+        model: "grok-4-fast",
       },
     }),
     finding({
@@ -119,6 +119,6 @@ export function syntheticSampleReport(): Report {
     engines,
     findings,
     omittedFindings: 0,
-    challenge: { provider: "xai", model: "auto", outcome: "ok" },
+    challenge: { provider: "xai", model: "grok-4-fast", outcome: "ok" },
   };
 }

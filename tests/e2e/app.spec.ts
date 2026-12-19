@@ -543,5 +543,11 @@ test.describe("mobile", () => {
     await expect(page.getByLabel("Challenge API key")).toBeVisible();
     await page.getByLabel("Challenge model ID").fill("future-challenge-model");
     await expect(page.getByLabel("Challenge model ID")).toHaveValue("future-challenge-model");
+    await page.getByLabel("Challenge provider").selectOption("gemini");
+    await expect(page.getByLabel("Challenge model ID")).toHaveValue("future-challenge-model");
+    await page.getByLabel("Challenge model ID").fill("gpt-6.2-sol");
+    await page.getByLabel("Challenge provider").selectOption("openai");
+    await page.getByLabel("Challenge provider").selectOption("gemini");
+    await expect(page.getByLabel("Challenge model ID")).toHaveValue("gemini-4-neon");
   });
 });

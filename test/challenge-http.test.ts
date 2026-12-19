@@ -255,7 +255,7 @@ test("an xAI key still works when no challenge key is sent", async () => {
     assert.equal(app.calls[0]?.byok?.read(), undefined);
     assert.equal(reusedKey, true);
     assert.equal(challengeProvider, "xai");
-    assert.equal(challengeModel, "auto");
+    assert.equal(challengeModel, "grok-4-fast");
   } finally {
     await app.close();
   }

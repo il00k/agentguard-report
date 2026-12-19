@@ -6,10 +6,10 @@ import { syntheticSampleReport } from "../src/scan/synthetic-sample.ts";
 test("hosted defaults keep Grok on Auto and xAI for the challenge pass", () => {
   assert.equal(selfHosted({}), false);
   const models = deploymentModels({});
-  assert.equal(models.grok, "auto");
+  assert.equal(models.grok, "grok-4-fast");
   assert.equal(models.challengeProvider, "xai");
-  assert.equal(models.challengeModel, "auto");
-  assert.equal(modelOverride(false, "future-model", models.challengeModel), "auto");
+  assert.equal(models.challengeModel, "grok-4-fast");
+  assert.equal(modelOverride(false, "future-model", models.challengeModel), "grok-4-fast");
 });
 
 test("self-hosted mode accepts a newer model ID and ignores a bad one", () => {

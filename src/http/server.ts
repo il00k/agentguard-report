@@ -805,7 +805,17 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     return;
   }
   if (method === "GET" && pathname === "/") {
-    sendFile(res, path.join(deps.webDir, "index.html"), "text/html; charset=utf-8", pathname);
+    fs.readFile(path.join(deps.webDir, "index.html"), (error, data) => {
+      if (error) {
+        send(res, 404, "Not found", "text/plain; charset=utf-8", pathname);
+        return;
+      }
+      const html = hostedMode(deps)
+        ? data.toString("utf8")
+        : data.toString("utf8").replace("<body class=\"landing\">", "<body class=\"landing\" data-self-hosted=\"1\">");
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", ...headersFor(pathname) });
+      res.end(html);
+    });
     return;
   }
   const pageMatch = /^\/report\/([^/]+)$/.exec(pathname);

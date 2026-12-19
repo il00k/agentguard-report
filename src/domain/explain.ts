@@ -241,9 +241,7 @@ export async function explainFindings(
     ? options.model.trim()
     : env.XAI_MODEL && env.XAI_MODEL.trim().length > 0
       ? env.XAI_MODEL.trim()
-      : env.AGENTGUARD_SELF_HOSTED === "1"
-        ? "grok-4-fast"
-        : "auto";
+      : "grok-4-fast";
   const maxFindings = options.maxFindings ?? SERVER_MAX_FINDINGS;
   const timeoutMs = options.timeoutMs ?? SERVER_LLM_TIMEOUT_MS;
   const maxCalls = options.maxCalls ?? 1;

@@ -27,7 +27,7 @@ function envModel(env: NodeJS.ProcessEnv, name: string, fallback: string): strin
 }
 
 export function deploymentModels(env: NodeJS.ProcessEnv = process.env): DeploymentModels {
-  const grok = envModel(env, "XAI_MODEL", selfHosted(env) ? "grok-4-fast" : "auto");
+  const grok = envModel(env, "XAI_MODEL", "grok-4-fast");
   if (!selfHosted(env)) {
     return {
       grok,

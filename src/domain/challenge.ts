@@ -41,7 +41,7 @@ export {
 export const CHALLENGE_MODELS: Record<ChallengeProvider, string> = {
   openai: "gpt-6.2-sol",
   gemini: "gemini-4-neon",
-  xai: "auto",
+  xai: "grok-4-fast",
 };
 
 export const REMEDIATION_MODELS: Record<RemediationTarget, string> = {

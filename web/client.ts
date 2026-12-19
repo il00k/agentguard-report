@@ -189,7 +189,7 @@ async function readHealth(): Promise<HealthInfo> {
     const response = await fetch("/api/health");
     const body: unknown = await response.json();
     if (!isRecord(body)) {
-      return { demoEnabled: true, selfHosted: false };
+      return { demoEnabled: true, selfHosted: document.body.dataset.selfHosted === "1" };
     }
     const models = isRecord(body.models) ? body.models : undefined;
     return {
@@ -205,7 +205,7 @@ async function readHealth(): Promise<HealthInfo> {
         : undefined,
     };
   } catch {
-    return { demoEnabled: true, selfHosted: false };
+    return { demoEnabled: true, selfHosted: document.body.dataset.selfHosted === "1" };
   }
 }
 
@@ -272,6 +272,8 @@ async function deleteOwnedReport(id: string): Promise<boolean> {
   }
 }
 
+let byokWired = false;
+
 function wireByok(selfHostedMode: boolean, models?: HealthInfo["models"]): void {
   const copy = byokCopy(BYOK_CAPS, selfHostedMode);
   const how = document.querySelector("#byok-how");
@@ -312,12 +314,61 @@ function wireByok(selfHostedMode: boolean, models?: HealthInfo["models"]): void 
       provider.value = models.challengeProvider;
     }
   }
+  if (byokWired) {
+    return;
+  }
+  byokWired = true;
   clearField("#byok-clear", "#xai-key");
   clearField("#challenge-clear", "#challenge-key");
   clearField("#fix-clear", "#fix-key");
+  const provider = document.querySelector("#challenge-provider");
+  const target = document.querySelector("#remediation-target");
+  if (provider instanceof HTMLSelectElement) {
+    provider.addEventListener("change", () => {
+      const previous = CHALLENGE_MODEL_DEFAULTS[provider.dataset.previous ?? ""] ?? "";
+      const next = CHALLENGE_MODEL_DEFAULTS[provider.value] ?? "";
+      if (next.length > 0) {
+        syncModelField("#challenge-model", next, previous);
+      }
+      provider.dataset.previous = provider.value;
+    });
+    provider.dataset.previous = provider.value;
+  }
+  if (target instanceof HTMLSelectElement) {
+    target.addEventListener("change", () => {
+      const previous = FIX_MODEL_DEFAULTS[target.dataset.previous ?? ""] ?? "";
+      const next = FIX_MODEL_DEFAULTS[target.value] ?? "";
+      if (next.length > 0) {
+        syncModelField("#fix-model", next, previous);
+      }
+      target.dataset.previous = target.value;
+    });
+    target.dataset.previous = target.value;
+  }
 }
 
-let selfHostedMode = false;
+let selfHostedMode = document.body.dataset.selfHosted === "1";
+
+const CHALLENGE_MODEL_DEFAULTS: Record<string, string> = {
+  openai: "gpt-6.2-sol",
+  gemini: "gemini-4-neon",
+  xai: "grok-4-fast",
+};
+
+const FIX_MODEL_DEFAULTS: Record<string, string> = {
+  "claude-opus-5-5": "claude-opus-5-5",
+  codex: "gpt-5.3-codex",
+};
+
+function syncModelField(fieldSelector: string, nextDefault: string, previousDefault: string): void {
+  const field = document.querySelector(fieldSelector);
+  if (!(field instanceof HTMLInputElement)) {
+    return;
+  }
+  if (field.value.trim().length === 0 || field.value.trim() === previousDefault) {
+    field.value = nextDefault;
+  }
+}
 
 function wireScanClear(): void {
   const clear = document.querySelector("#scan-clear");
@@ -890,13 +941,16 @@ async function loadReport(): Promise<void> {
   }
 }
 
+if (window.location.pathname === "/") {
+  wireByok(selfHostedMode);
+  wireForm();
+  wireScanClear();
+} else if (window.location.pathname.startsWith("/report/")) {
+  void loadReport();
+}
 void revealSampleLinks().then((health) => {
-  selfHostedMode = health.selfHosted;
+  selfHostedMode = health.selfHosted || document.body.dataset.selfHosted === "1";
   if (window.location.pathname === "/") {
-    wireByok(health.selfHosted, health.models);
-    wireForm();
-    wireScanClear();
-  } else if (window.location.pathname.startsWith("/report/")) {
-    void loadReport();
+    wireByok(selfHostedMode, health.models);
   }
 });

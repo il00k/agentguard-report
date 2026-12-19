@@ -681,7 +681,7 @@ test("health reports hosted Auto defaults and a seeded synthetic sample", { time
     const body = (await health.json()) as { demoEnabled?: boolean; selfHosted?: boolean; models?: { grok?: string; challengeProvider?: string } };
     assert.equal(body.demoEnabled, true);
     assert.equal(body.selfHosted, false);
-    assert.equal(body.models?.grok, "auto");
+    assert.equal(body.models?.grok, "grok-4-fast");
     assert.equal(body.models?.challengeProvider, "xai");
     const sample = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${SAMPLE_REPORT_ID}`);
     assert.equal(sample.status, 200);
