@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { isSecretPath, redactText } from "./redact.ts";
+import { isSecretPath, redactPreservingLines, redactText } from "./redact.ts";
 
 const MAX_LINES = 12;
 const MAX_LINE = 240;
@@ -56,7 +56,7 @@ export function readRepoText(repoDir: string, repoPath: string, maxBytes: number
     if (!stat.isFile() || stat.size > maxBytes) {
       return { ok: false, note: "[snippet unavailable]" };
     }
-    return { ok: true, text: fs.readFileSync(real, "utf8") };
+    return { ok: true, text: redactPreservingLines(fs.readFileSync(real, "utf8")) };
   } catch {
     return { ok: false, note: "[snippet unavailable]" };
   }

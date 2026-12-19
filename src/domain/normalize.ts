@@ -4,6 +4,7 @@ import {
   ENGINE_IDS,
   SEVERITY_RANK,
   higherSeverity,
+  type DependencyRef,
   type EngineId,
   type Finding,
   type OwaspTags,
@@ -44,7 +45,26 @@ type Draft = {
   endLine: number;
   fixHint: string;
   owasp: OwaspTags;
+  dependencyRefs: DependencyRef[];
 };
+
+function dependencyRefFrom(message: string): DependencyRef | undefined {
+  const match = /^(\S+) (\S+) is flagged as /.exec(message);
+  if (match?.[1] === undefined || match[2] === undefined) {
+    return undefined;
+  }
+  return { name: match[1], version: match[2] };
+}
+
+function rememberRef(refs: DependencyRef[], ref: DependencyRef | undefined): void {
+  if (ref === undefined) {
+    return;
+  }
+  if (refs.some((item) => item.name === ref.name && item.version === ref.version)) {
+    return;
+  }
+  refs.push(ref);
+}
 
 function severityOf(raw: RawFinding): Severity {
   if (raw.severity === "critical" || CRITICAL_RULES.has(raw.ruleId)) {
@@ -99,7 +119,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
     const key = primaryCluster(path, raw.startLine, owasp);
     const existing = groups.get(key);
     if (!existing) {
-      groups.set(key, {
+      const draft: Draft = {
         id: createHash("sha256").update(key).digest("hex").slice(0, 16),
         engines: [raw.engine],
         rules: [raw.ruleId],
@@ -111,7 +131,10 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
         endLine: raw.endLine,
         fixHint: raw.fixHint,
         owasp,
-      });
+        dependencyRefs: [],
+      };
+      rememberRef(draft.dependencyRefs, dependencyRefFrom(raw.message));
+      groups.set(key, draft);
       continue;
     }
     if (!existing.engines.includes(raw.engine)) {
@@ -130,6 +153,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
     }
     existing.endLine = Math.max(existing.endLine, raw.endLine);
     existing.owasp = unionTags(existing.owasp, owasp);
+    rememberRef(existing.dependencyRefs, dependencyRefFrom(raw.message));
   }
 
   const drafts = [...groups.values()].sort((left, right) => {
@@ -159,6 +183,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
       snippet: readSnippet(repoDir, draft.path, draft.startLine, draft.endLine),
       owasp: draft.owasp,
       fixHint: draft.fixHint,
+      ...(draft.dependencyRefs.length > 0 ? { dependencyRefs: draft.dependencyRefs } : {}),
     };
   });
   return { findings, omittedFindings };

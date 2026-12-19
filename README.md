@@ -59,10 +59,10 @@ After the six engines run and findings are normalized, an optional challenge pas
 The evidence depends on the file:
 
 - A code finding gets the same 12-line window as the report card.
-- A lockfile or dependency manifest, such as `pnpm-lock.yaml`, `package-lock.json`, `go.mod`, `go.sum`, `Cargo.lock`, or `requirements.txt`, is sent whole when its numbered lines fit in 120,000 characters. Trivy reports every dependency CVE at line 1, so a 12-line window shows only the lockfile header. A larger lockfile sends its first 40 lines and every block that names a package from the finding title or message. Blocks that show the flagged version go first.
+- A lockfile or dependency manifest, such as `pnpm-lock.yaml`, `package-lock.json`, `go.mod`, `go.sum`, `Cargo.lock`, or `requirements.txt`, is sent whole when its numbered lines fit in 120,000 characters. Trivy reports every dependency CVE at line 1, so a 12-line window shows only the lockfile header. A larger lockfile sends its first 40 lines and every block that names a package recorded on the finding, including packages dropped from the clipped card message. Blocks that show a flagged version go first. A Maven `groupId:artifactId` name also matches the artifact id line.
 - A workflow under `.github/workflows/` or `.github/actions/` is sent whole under the same 120,000-character cap, so the model sees the trigger, the permissions, and each `uses:` line. A larger workflow keeps its first 40 lines, the finding lines, and every `on:`, `permissions:`, and `uses:` block, then fills the rest of the cap from the top of the file.
 
-Files that look like secret stores stay withheld. A path that resolves outside the checkout is refused. Every excerpt is redacted before it is sent. The report card snippet stays at 12 lines.
+Files that look like secret stores stay withheld. A path that resolves outside the checkout is refused. Private-key blocks are redacted in the full file before an excerpt is cut, so a bounded excerpt cannot keep key body lines after dropping the end marker. The report card snippet stays at 12 lines.
 
 The pass reviews at most 8 findings in one request. When a scan has more, Opengrep findings go first, the pass holds one slot for each other engine that has findings, and the leftover slots go by severity. A finding that Opengrep shares with another engine counts as an Opengrep finding. No engine or rule is excluded.
 

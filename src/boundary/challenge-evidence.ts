@@ -8,11 +8,12 @@ type EvidenceTarget = {
   endLine: number;
   title: string;
   message: string;
+  dependencyRefs?: readonly { name: string; version: string }[];
 };
 
 type LineRange = { from: number; to: number };
 
-type PackageRef = { name: string; version: string | undefined };
+type PackageRef = { name: string; versions: string[] };
 
 const MAX_EVIDENCE_CHARS = 120_000;
 const MAX_READ_BYTES = 50 * 1024 * 1024;
@@ -87,19 +88,43 @@ function blockAround(lines: readonly string[], lineNumber: number): LineRange {
   return { from: lineNumber - BLOCK_BEFORE, to: Math.max(to, lineNumber + BLOCK_MIN_AFTER) };
 }
 
+function rememberPackage(refs: Map<string, PackageRef>, name: string, version: string | undefined): void {
+  const key = name.toLowerCase();
+  const existing = refs.get(key);
+  if (existing === undefined) {
+    refs.set(key, { name, versions: version === undefined ? [] : [version] });
+    return;
+  }
+  if (version !== undefined && !existing.versions.includes(version)) {
+    existing.versions.push(version);
+  }
+}
+
 function packageRefs(target: EvidenceTarget): PackageRef[] {
   const refs = new Map<string, PackageRef>();
+  for (const ref of target.dependencyRefs ?? []) {
+    rememberPackage(refs, ref.name, ref.version);
+  }
   for (const match of target.message.matchAll(/(\S+) (?:(v?\d\S*) )?is flagged as /g)) {
     const name = match[1];
-    if (name !== undefined && !refs.has(name.toLowerCase())) {
-      refs.set(name.toLowerCase(), { name, version: match[2] });
+    if (name !== undefined) {
+      rememberPackage(refs, name, match[2]);
     }
   }
   const titled = /^([^\s:]+):\s/.exec(target.title)?.[1];
-  if (titled !== undefined && !refs.has(titled.toLowerCase())) {
-    refs.set(titled.toLowerCase(), { name: titled, version: undefined });
+  if (titled !== undefined) {
+    rememberPackage(refs, titled, undefined);
   }
   return [...refs.values()];
+}
+
+function searchNames(name: string): string[] {
+  const names = [name];
+  const split = name.lastIndexOf(":");
+  if (split > 0 && split < name.length - 1) {
+    names.push(name.slice(split + 1));
+  }
+  return names;
 }
 
 function anchorRanges(target: EvidenceTarget): LineRange[] {
@@ -114,13 +139,13 @@ function dependencyRanges(lines: readonly string[], target: EvidenceTarget): Lin
   const versioned: LineRange[] = [];
   const named: LineRange[] = [];
   for (const ref of packageRefs(target)) {
-    const name = tokenPattern(ref.name);
-    const version = ref.version === undefined ? undefined : tokenPattern(ref.version);
+    const names = searchNames(ref.name).map((name) => tokenPattern(name));
+    const versions = ref.versions.map((version) => tokenPattern(version));
     const blocks: { range: LineRange; versioned: boolean }[] = [];
     lines.forEach((line, index) => {
-      if (name.test(line)) {
+      if (names.some((name) => name.test(line))) {
         const range = blockAround(lines, index + 1);
-        const shown = version !== undefined && lines.slice(Math.max(0, range.from - 1), range.to).some((item) => version.test(item));
+        const shown = versions.some((version) => lines.slice(Math.max(0, range.from - 1), range.to).some((item) => version.test(item)));
         blocks.push({ range, versioned: shown });
       }
     });

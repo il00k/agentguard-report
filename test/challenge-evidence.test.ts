@@ -272,6 +272,107 @@ test("code findings keep the 12-line snippet, and secret stores and checkout esc
   }
 });
 
+test("a clipped merged lockfile finding still excerpts every recorded package block", () => {
+  const lines = ["lockfileVersion: '9.0'", "", "packages:", ""];
+  const vulns = [];
+  for (let index = 0; index < 40; index += 1) {
+    const pkg = `pkg-${String(index).padStart(2, "0")}`;
+    lines.push(`  ${pkg}@1.0.0:`, `    resolution: {integrity: sha512-${pkg}}`, "");
+    vulns.push({
+      pkg,
+      version: "1.0.0",
+      id: `CVE-2024-${String(1000 + index)}`,
+      title: `${pkg}: ${"advisory title padding ".repeat(8)}`,
+    });
+  }
+  for (let index = 0; index < 4_000; index += 1) {
+    lines.push(`  filler-${String(index)}@2.0.0:`, `    resolution: {integrity: sha512-filler${String(index)}}`, "");
+  }
+  const repoDir = tempRepo({ "pnpm-lock.yaml": lines.join("\n") });
+  try {
+    const [finding] = trivyFindings(repoDir, "pnpm-lock.yaml", vulns);
+    assert.ok(finding);
+    assert.equal(finding.message.includes("pkg-39"), false);
+    assert.equal(finding.dependencyRefs?.some((item) => item.name === "pkg-39"), true);
+    const evidence = contextForFinding(repoDir, finding);
+    assert.match(evidence, /pkg-00@1\.0\.0/);
+    assert.match(evidence, /pkg-39@1\.0\.0/);
+    assert.match(evidence, /sha512-pkg-39/);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("a bounded workflow excerpt does not keep private-key body lines", () => {
+  const workflow = [
+    "on:",
+    "  pull_request_target:",
+    "permissions: write-all",
+    "jobs:",
+    "  build:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - uses: actions/checkout@v4",
+    "      - run: |",
+    "          -----BEGIN RSA PRIVATE KEY-----",
+    "          MIIEowIBAAKCAQEAprivatekeybodymaterial0001",
+    ...Array.from({ length: 4_000 }, (_item, index) => `          pad-${String(index)}-${"x".repeat(50)}`),
+    "          MIIEowIBAAKCAQEAprivatekeybodymaterial0002",
+    "          -----END RSA PRIVATE KEY-----",
+    "      - run: echo done",
+    "",
+  ].join("\n");
+  const repoDir = tempRepo({ ".github/workflows/big.yml": workflow });
+  try {
+    const evidence = contextForFinding(repoDir, findingAt(".github/workflows/big.yml", 8, "zizmor/unpinned-uses"));
+    assert.ok(evidence.length <= EVIDENCE_CAP, String(evidence.length));
+    assert.match(evidence, /\[redacted\]/);
+    assert.doesNotMatch(evidence, /privatekeybodymaterial0001/);
+    assert.doesNotMatch(evidence, /BEGIN RSA PRIVATE KEY/);
+    assert.doesNotMatch(evidence, /END RSA PRIVATE KEY/);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("a large pom excerpt matches a Maven artifact id stored apart from its group id", () => {
+  const deps: string[] = [];
+  for (let index = 0; index < 2_500; index += 1) {
+    deps.push(
+      "    <dependency>",
+      "      <groupId>com.example</groupId>",
+      `      <artifactId>filler-${String(index)}</artifactId>`,
+      "      <version>1.0.0</version>",
+      "    </dependency>",
+    );
+  }
+  deps.push(
+    "    <dependency>",
+    "      <groupId>org.apache.logging.log4j</groupId>",
+    "      <artifactId>log4j-core</artifactId>",
+    "      <version>2.14.1</version>",
+    "    </dependency>",
+  );
+  const repoDir = tempRepo({
+    "pom.xml": ["<project>", "  <dependencies>", ...deps, "  </dependencies>", "</project>", ""].join("\n"),
+  });
+  try {
+    const [finding] = trivyFindings(repoDir, "pom.xml", [{
+      pkg: "org.apache.logging.log4j:log4j-core",
+      version: "2.14.1",
+      id: "CVE-2021-44228",
+      title: "Apache Log4j2 JNDI features do not protect against attacker controlled LDAP",
+    }]);
+    assert.ok(finding);
+    const evidence = contextForFinding(repoDir, finding);
+    assert.match(evidence, /log4j-core/);
+    assert.match(evidence, /org\.apache\.logging\.log4j/);
+    assert.match(evidence, /2\.14\.1/);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
 test("the challenge request carries the lockfile package block, not just the header", async () => {
   const repoDir = tempRepo({ "pnpm-lock.yaml": pnpmLock(4_000) });
   try {

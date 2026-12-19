@@ -14,6 +14,23 @@ export function redactText(value: string): string {
   return next;
 }
 
+export function redactPreservingLines(text: string): string {
+  const lines = redactText(text).split(/\r?\n/);
+  let insideKey = false;
+  return lines.map((line) => {
+    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(line)) {
+      insideKey = true;
+    }
+    if (!insideKey) {
+      return line;
+    }
+    if (/-----END [A-Z ]*PRIVATE KEY-----/.test(line)) {
+      insideKey = false;
+    }
+    return "[redacted]";
+  }).join("\n");
+}
+
 export function isSecretPath(repoPath: string): boolean {
   const base = repoPath.split("/").pop() ?? repoPath;
   if (base === ".env" || base.startsWith(".env.")) {
