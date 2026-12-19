@@ -158,6 +158,52 @@ async function noOverflow(page: Page): Promise<void> {
   expect(fits).toBe(true);
 }
 
+async function filterFieldFits(page: Page): Promise<{ text: string; width: number; needed: number }[]> {
+  const fields: unknown = await page.evaluate(`(() => {
+    return [...document.querySelectorAll(".controls select, .controls input[type='search']")].map((field) => {
+      const style = getComputedStyle(field);
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      const text = field instanceof HTMLSelectElement
+        ? (field.options[field.selectedIndex]?.text ?? "")
+        : (field.getAttribute("placeholder") ?? "");
+      if (!context) {
+        return { text, width: field.clientWidth, needed: field.clientWidth + 1 };
+      }
+      context.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+      const pad = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const arrow = field instanceof HTMLSelectElement ? 28 : 8;
+      return {
+        text,
+        width: field.clientWidth,
+        needed: Math.ceil(context.measureText(text).width + pad + arrow),
+      };
+    });
+  })()`);
+  if (!Array.isArray(fields)) {
+    throw new Error("Filter fields were not measured.");
+  }
+  return fields as { text: string; width: number; needed: number }[];
+}
+
+async function assertFilterLabelsFit(page: Page): Promise<void> {
+  const fields = await filterFieldFits(page);
+  expect(fields.map((field) => field.text)).toEqual([
+    "All engines",
+    "All OWASP",
+    "Search findings",
+    "Open findings",
+  ]);
+  for (const field of fields) {
+    expect(field.width, `${field.text} is ${String(field.width)}px and needs ${String(field.needed)}px`).toBeGreaterThanOrEqual(field.needed);
+  }
+  await page.getByLabel("Review").selectOption("dismissed");
+  const dismissed = (await filterFieldFits(page)).find((field) => field.text === "Dismissed findings");
+  expect(dismissed).toBeTruthy();
+  expect(dismissed?.width ?? 0).toBeGreaterThanOrEqual(dismissed?.needed ?? 1);
+  await page.getByLabel("Review").selectOption("open");
+}
+
 test.describe("desktop", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -442,11 +488,25 @@ test.describe("desktop", () => {
     });
     expect(tops.length).toBe(4);
     expect(new Set(tops).size).toBe(1);
-    const filterTops = await page.locator(".controls > *").evaluateAll((nodes) => {
-      return nodes.map((node) => Math.round(node.getBoundingClientRect().top));
-    });
-    expect(filterTops.length).toBe(5);
-    expect(Math.max(...filterTops) - Math.min(...filterTops)).toBeLessThanOrEqual(4);
+  });
+
+  test("report filters use two rows and keep every label unclipped", async ({ page }) => {
+    await openSample(page);
+    await noOverflow(page);
+    const tabs = await page.locator(".controls .tabs").boundingBox();
+    const engine = await page.getByLabel("Engine").boundingBox();
+    const owasp = await page.getByLabel("OWASP").boundingBox();
+    const search = await page.getByLabel("Search findings").boundingBox();
+    const review = await page.getByLabel("Review").boundingBox();
+    expect(tabs).not.toBeNull();
+    expect(engine).not.toBeNull();
+    expect(owasp).not.toBeNull();
+    expect(search).not.toBeNull();
+    expect(review).not.toBeNull();
+    expect(engine?.y ?? 0).toBeGreaterThan((tabs?.y ?? 0) + (tabs?.height ?? 0) - 1);
+    const fieldTops = [engine?.y ?? 0, owasp?.y ?? 0, search?.y ?? 0, review?.y ?? 0].map((top) => Math.round(top));
+    expect(Math.max(...fieldTops) - Math.min(...fieldTops)).toBeLessThanOrEqual(4);
+    await assertFilterLabelsFit(page);
   });
 });
 
@@ -488,6 +548,12 @@ test.describe("mobile", () => {
     await noOverflow(page);
     await expect(page.getByRole("button", { name: "Copy all fixes as agent prompt" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Share link" })).toBeVisible();
+    await assertFilterLabelsFit(page);
+    for (const label of ["Engine", "OWASP", "Search findings", "Review"]) {
+      const box = await page.getByLabel(label).boundingBox();
+      expect(box).not.toBeNull();
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+    }
   });
 
   test("feature cards and the scan flow stay usable on a phone", async ({ page }) => {
