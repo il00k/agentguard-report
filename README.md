@@ -8,7 +8,7 @@ The report lives only in the browser session that ran the scan. `/report/<owner>
 
 Landing page and a sample report. The sample is generated at runtime when `AGENTGUARD_ENABLE_DEMO=1`, so the findings are intentional.
 
-![Landing page with a GitHub URL field and the five scan surfaces](docs/screenshots/landing.png)
+![Landing page with the scan form, Bring your own keys, the scan-flow diagram, and expandable feature cards](docs/screenshots/landing.png)
 
 ![Report page with severity, engine status, and an expanded finding](docs/screenshots/report.png)
 
@@ -22,6 +22,8 @@ pnpm start
 ```
 
 Open http://127.0.0.1:8080 and paste a public repository URL. Set `AGENTGUARD_ENABLE_DEMO=1` before start when you want the sample report on the landing page.
+
+The landing page keeps **Bring your own keys** on the scan form. Below that form, a scan-flow diagram shows `6 static engines`, then `Unified SARIF 2.1.0`, then `Advisory challenge-agent pass`, then `Fix-and-review loop`. Expandable cards explain the two key paths, why the stack is built this way, how agent switching works, and how the six engines run.
 
 Install the scanners when you want more than a skipped-engine report:
 
@@ -37,6 +39,8 @@ Set `XAI_API_KEY` to fill explanations from the xAI Grok API. The model defaults
 ## Bring your own xAI key
 
 On the scan form, open **Bring your own keys** and paste a key from the xAI console. Leave the field blank when you want the server key, or the built-in explanation if the server has no key.
+
+There are two optional key paths. Path A uses one Grok Build API key. Paste it in **xAI API key** and leave the challenge and fix keys blank. Path B adds a challenge key for GPT-6.2 Sol or Gemini 4, and a fix key for Claude Opus 5.5 or Codex. **Challenge model** and **Remediation target** switch those roles. A dropdown change does not move a key between fields.
 
 The browser sends the key only in the `X-AgentGuard-XAI-Key` request header for that one `POST /api/scans`. The field is a password input with `autocomplete="off"` and `spellcheck="false"`. **Clear key** empties the field in the browser and does not contact the server. The page also clears the field when the request is sent. The page does not write the key to `localStorage`, `sessionStorage`, or cookies.
 

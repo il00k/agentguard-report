@@ -15,7 +15,7 @@ pnpm start
 
 `pnpm test:e2e` is the Playwright click-through. It starts the app with `AGENTGUARD_ENABLE_DEMO=1` and needs the scanner binaries, because it opens the sample report those binaries produce. Install Chromium once with `pnpm exec playwright install chromium`.
 
-`pnpm start` listens on port 8080. Open http://127.0.0.1:8080.
+`pnpm start` listens on port 8080. Open http://127.0.0.1:8080. The landing page keeps **Bring your own keys** above the scan-flow diagram and the expandable feature cards.
 
 Scanner binaries are optional for the unit tests. Install them when you want a fixture scan to exercise every engine:
 
