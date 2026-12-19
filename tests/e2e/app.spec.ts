@@ -550,4 +550,28 @@ test.describe("mobile", () => {
     await page.getByLabel("Challenge provider").selectOption("gemini");
     await expect(page.getByLabel("Challenge model ID")).toHaveValue("gemini-4-neon");
   });
+
+  test("self-hosted health default provider updates the model on switch", async ({ page }) => {
+    await page.route("**/api/health", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          demoEnabled: true,
+          selfHosted: true,
+          models: { grok: "grok-4-fast", challengeProvider: "gemini", challengeModel: "gemini-4-neon", fixModel: "claude-opus-5-5" },
+        }),
+      });
+    });
+    await page.goto("/");
+    await page.locator("#byok summary").click();
+    await expect(page.getByLabel("Challenge provider")).toHaveValue("gemini");
+    await expect(page.getByLabel("Challenge model ID")).toHaveValue("gemini-4-neon");
+    await page.getByLabel("Challenge provider").selectOption("openai");
+    await expect(page.getByLabel("Challenge model ID")).toHaveValue("gpt-6.2-sol");
+    await page.getByLabel("Challenge model ID").fill("future-challenge-model");
+    await page.getByLabel("Challenge provider").selectOption("xai");
+    await expect(page.getByLabel("Challenge model ID")).toHaveValue("future-challenge-model");
+  });
 });

@@ -312,6 +312,7 @@ function wireByok(selfHostedMode: boolean, models?: HealthInfo["models"]): void 
     }
     if (provider instanceof HTMLSelectElement && models.challengeProvider) {
       provider.value = models.challengeProvider;
+      provider.dataset.previous = provider.value;
     }
   }
   if (byokWired) {
