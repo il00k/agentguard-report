@@ -17,6 +17,7 @@ import {
 } from "../domain/model.ts";
 
 export const SESSION_IDLE_MS = 30 * 60 * 1000;
+export const MAX_SESSIONS = 64;
 const TOKEN_BYTES = 32;
 const TOKEN_HEX = /^[0-9a-f]{64}$/;
 const SWEEP_MS = 60_000;
@@ -253,6 +254,20 @@ export function openStore(now: () => number = Date.now): ReportStore {
     }
   };
 
+  const evictOldest = (): void => {
+    let oldestKey: string | undefined;
+    let oldestAccess = Number.POSITIVE_INFINITY;
+    for (const [key, record] of sessions) {
+      if (record.lastAccessMs < oldestAccess) {
+        oldestAccess = record.lastAccessMs;
+        oldestKey = key;
+      }
+    }
+    if (oldestKey !== undefined) {
+      sessions.delete(oldestKey);
+    }
+  };
+
   const timer = setInterval(sweep, SWEEP_MS);
   timer.unref();
 
@@ -277,6 +292,10 @@ export function openStore(now: () => number = Date.now): ReportStore {
 
   return {
     saveSession(report) {
+      sweep();
+      while (sessions.size >= MAX_SESSIONS) {
+        evictOldest();
+      }
       const token = crypto.randomBytes(TOKEN_BYTES);
       const tokenHex = token.toString("hex");
       sessions.set(tokenHex, { token, report, lastAccessMs: now() });

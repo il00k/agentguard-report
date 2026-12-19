@@ -21,7 +21,7 @@ const demoEnabled = process.env.AGENTGUARD_ENABLE_DEMO === "1";
 let store: ReportStore | undefined;
 
 async function unlinkLegacyReports(dir: string): Promise<void> {
-  for (const name of ["reports.db", "reports.db-wal", "reports.db-shm"]) {
+  for (const name of ["reports.db", "reports.db-wal", "reports.db-shm", "reports.db-journal"]) {
     try {
       await fs.unlink(path.join(dir, name));
     } catch (error) {

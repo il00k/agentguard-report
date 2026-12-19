@@ -9,7 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { reportIdFor, type Report } from "../src/domain/model.ts";
 import { createApp, SAMPLE_REPORT_ID, SESSION_COOKIE } from "../src/http/server.ts";
-import { openStore, parseReport } from "../src/store/reports.ts";
+import { MAX_SESSIONS, openStore, parseReport } from "../src/store/reports.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -449,15 +449,87 @@ test("fresh server boot without demo creates no reports.db and needs no planted 
 
 test("legacy reports.db files in AGENTGUARD_DATA are unlinked on startup", { timeout: 20_000 }, async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-legacy-"));
-  for (const name of ["reports.db", "reports.db-wal", "reports.db-shm"]) {
+  for (const name of ["reports.db", "reports.db-wal", "reports.db-shm", "reports.db-journal"]) {
     fs.writeFileSync(path.join(dataDir, name), "legacy");
   }
   await withServer({ AGENTGUARD_DATA: dataDir }, async () => {
-    for (const name of ["reports.db", "reports.db-wal", "reports.db-shm"]) {
+    for (const name of ["reports.db", "reports.db-wal", "reports.db-shm", "reports.db-journal"]) {
       assert.equal(fs.existsSync(path.join(dataDir, name)), false, name);
     }
   });
   fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("DELETE /api/session drops the cookie session even without a remembered report id", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-session-"));
+  const store = openStore();
+  const report = userReport();
+  const saved = store.saveSession(report);
+  const server = createApp({
+    store,
+    rulesDir: dir,
+    trivyCacheDir: dir,
+    webDir: path.join(root, "web"),
+  });
+  const port = await listen(server);
+  const cookie = `${SESSION_COOKIE}=${saved.tokenHex}`;
+  const cleared = await fetch(`http://127.0.0.1:${String(port)}/api/session`, {
+    method: "DELETE",
+    headers: { cookie },
+  });
+  assert.equal(cleared.status, 200);
+  assert.match(cleared.headers.get("set-cookie") ?? "", /Max-Age=0/);
+  const gone = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${report.id}`, {
+    headers: { cookie },
+  });
+  assert.equal(gone.status, 404);
+  await closeServer(server);
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("POST /api/scans refuses a non-JSON content type", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-ctype-"));
+  const store = openStore();
+  const report = userReport();
+  const saved = store.saveSession(report);
+  const server = createApp({
+    store,
+    rulesDir: dir,
+    trivyCacheDir: dir,
+    webDir: path.join(root, "web"),
+    executeScan: async () => report,
+  });
+  const port = await listen(server);
+  const refused = await fetch(`http://127.0.0.1:${String(port)}/api/scans`, {
+    method: "POST",
+    headers: {
+      "content-type": "text/plain",
+      cookie: `${SESSION_COOKIE}=${saved.tokenHex}`,
+    },
+    body: JSON.stringify({ url: "https://github.com/octocat/hello-world" }),
+  });
+  assert.equal(refused.status, 415);
+  assert.equal(refused.headers.get("set-cookie"), null);
+  const stillThere = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${report.id}`, {
+    headers: { cookie: `${SESSION_COOKIE}=${saved.tokenHex}` },
+  });
+  assert.equal(stillThere.status, 200);
+  await closeServer(server);
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("the session store evicts the oldest report when the cap is reached", () => {
+  const store = openStore();
+  const report = userReport();
+  const first = store.saveSession(report);
+  for (let index = 1; index < MAX_SESSIONS; index += 1) {
+    store.saveSession(report);
+  }
+  store.saveSession(report);
+  assert.equal(store.readSession(first.tokenHex, report.id), undefined);
+  store.close();
 });
 
 test("health demoEnabled is true when the demo server is enabled", { timeout: 30_000 }, async () => {

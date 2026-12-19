@@ -289,6 +289,7 @@ test("a canary key is absent from disk, logs, responses, and HTML after success,
     assert.equal(fs.existsSync(path.join(dataDir, "reports.db")), false);
     assert.equal(fs.existsSync(path.join(dataDir, "reports.db-wal")), false);
     assert.equal(fs.existsSync(path.join(dataDir, "reports.db-shm")), false);
+    assert.equal(fs.existsSync(path.join(dataDir, "reports.db-journal")), false);
     const leftoverTemps = agentguardTemps().filter((item) => !tempsBefore.has(item) && item !== dir);
     const diskHits = filesContaining([dataDir, dir, ...leftoverTemps, path.join(ROOT, "web")], CANARY);
     const logText = logs.join("");

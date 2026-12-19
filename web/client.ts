@@ -72,7 +72,6 @@ async function copyText(button: HTMLButtonElement, value: string, idle: string):
 }
 
 const BYOK_NOTE_KEY = "agentguard-grok-note";
-const REPORT_ID_KEY = "agentguard-report-id";
 const SAMPLE_REPORT_ID = ".sample--planted-agent";
 
 function rememberByokNote(note: string | undefined, secret: string | undefined): void {
@@ -110,28 +109,17 @@ async function revealSampleLinks(): Promise<void> {
   }
 }
 
-function rememberedReportId(): string | undefined {
-  const value = sessionStorage.getItem(REPORT_ID_KEY);
-  return value !== null && value.length > 0 ? value : undefined;
-}
-
-function rememberReportId(id: string): void {
-  sessionStorage.setItem(REPORT_ID_KEY, id);
-}
-
 function dropSessionState(): void {
-  sessionStorage.removeItem(REPORT_ID_KEY);
   sessionStorage.removeItem(BYOK_NOTE_KEY);
 }
 
-async function deleteRememberedReport(): Promise<void> {
-  const id = rememberedReportId();
+let scanAbort: AbortController | undefined;
+let scanGeneration = 0;
+
+async function deleteCurrentSession(): Promise<void> {
   dropSessionState();
-  if (id === undefined || id === SAMPLE_REPORT_ID) {
-    return;
-  }
   try {
-    await fetch(`/api/reports/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await fetch("/api/session", { method: "DELETE" });
   } catch {
     // The form is already cleared in this browser.
   }
@@ -162,19 +150,21 @@ function wireByok(): void {
 }
 
 function wireScanClear(): void {
-  const button = document.querySelector("#scan-clear");
+  const clear = document.querySelector("#scan-clear");
+  const scan = document.querySelector("#scan-button");
   const input = document.querySelector("#repo-url");
   const status = document.querySelector("#scan-status");
   const error = document.querySelector("#scan-error");
   if (
-    !(button instanceof HTMLButtonElement) ||
+    !(clear instanceof HTMLButtonElement) ||
+    !(scan instanceof HTMLButtonElement) ||
     !(input instanceof HTMLInputElement) ||
     !(status instanceof HTMLElement) ||
     !(error instanceof HTMLElement)
   ) {
     return;
   }
-  button.addEventListener("click", () => {
+  clear.addEventListener("click", () => {
     input.value = "";
     const field = document.querySelector("#xai-key");
     if (field instanceof HTMLInputElement) {
@@ -186,7 +176,12 @@ function wireScanClear(): void {
     }
     status.textContent = "";
     error.textContent = "";
-    void deleteRememberedReport();
+    scanGeneration += 1;
+    scanAbort?.abort();
+    scanAbort = undefined;
+    scan.disabled = false;
+    input.disabled = false;
+    void deleteCurrentSession();
   });
 }
 
@@ -219,6 +214,10 @@ function wireForm(): void {
     status.textContent = "Scanning. This page stays here until the report is ready.";
     button.disabled = true;
     input.disabled = true;
+    scanAbort?.abort();
+    const abort = new AbortController();
+    scanAbort = abort;
+    const generation = scanGeneration;
     void (async () => {
       let secret: string | undefined;
       const headers: Record<string, string> = { "content-type": "application/json" };
@@ -236,8 +235,12 @@ function wireForm(): void {
           method: "POST",
           headers,
           body: JSON.stringify(payload),
+          signal: abort.signal,
         });
         const body: unknown = await response.json();
+        if (generation !== scanGeneration) {
+          return;
+        }
         const note = isRecord(body) && typeof body.grokNote === "string" ? body.grokNote : undefined;
         if (!response.ok) {
           let message = isRecord(body) && typeof body.error === "string" ? body.error : "The scan did not finish.";
@@ -250,9 +253,11 @@ function wireForm(): void {
           throw new Error("The scan did not return a report.");
         }
         rememberByokNote(note, secret);
-        rememberReportId(body.id);
         window.location.assign(`/report/${body.id}`);
       } catch (reason: unknown) {
+        if (generation !== scanGeneration || abort.signal.aborted) {
+          return;
+        }
         let message = reason instanceof Error ? reason.message : "The scan did not finish.";
         if (secret !== undefined && secret.length > 0 && message.includes(secret)) {
           message = "The scan did not finish.";
@@ -266,6 +271,9 @@ function wireForm(): void {
         secret = undefined;
         if (field instanceof HTMLInputElement) {
           field.value = "";
+        }
+        if (scanAbort === abort) {
+          scanAbort = undefined;
         }
       }
     })();

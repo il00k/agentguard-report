@@ -167,7 +167,9 @@ test.describe("desktop", () => {
     await page.getByRole("button", { name: "Scan repository" }).click();
     await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
     await expect(page).toHaveURL("/");
+    const clearRequest = page.waitForRequest((request) => request.url().includes("/api/session") && request.method() === "DELETE");
     await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await clearRequest;
     await expect(page.getByLabel("GitHub repository URL")).toHaveValue("");
     await expect(page.getByRole("alert")).toHaveText("");
   });

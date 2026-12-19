@@ -448,7 +448,20 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     sendJson(res, 200, report, pathname);
     return;
   }
+  if (method === "DELETE" && pathname === "/api/session") {
+    deps.store.forgetSession(sessionToken(req));
+    sendJson(res, 200, { ok: true }, pathname, {
+      "set-cookie": sessionCookie("", cookieSecure(req, deps), true),
+    });
+    return;
+  }
   if (method === "POST" && pathname === "/api/scans") {
+    const contentType = headerValue(req, "content-type") ?? "";
+    if (!contentType.toLowerCase().startsWith("application/json")) {
+      dropHeader(req, BYOK_HEADER);
+      sendJson(res, 415, { error: "Send JSON with a url field." }, pathname);
+      return;
+    }
     if (queryCarriesSecret(url)) {
       dropHeader(req, BYOK_HEADER);
       sendJson(res, 400, { error: byokHeaderOnlyMessage() }, pathname);
@@ -532,6 +545,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       const encoded = responseBody ? JSON.stringify(responseBody) : "";
       if (!clean || !responseBody || (secret !== undefined && (JSON.stringify(clean).includes(secret) || encoded.includes(secret)))) {
         sendJson(res, 500, { error: "The scan failed before a report could be saved." }, pathname);
+        return;
+      }
+      if (req.aborted || res.closed) {
         return;
       }
       const previous = sessionToken(req);
