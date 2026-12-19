@@ -180,7 +180,7 @@ function withRunCap(work: Promise<Report>, ms: number, abort: () => void): Promi
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       abort();
-      reject(new ByokRunCanceled());
+      reject(new ByokRunCanceled(ms));
     }, ms);
   });
   return Promise.race([work, timeout]).finally(() => {
@@ -482,10 +482,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         sendJson(res, 400, { error: byokConfirmMessage() }, pathname);
         return;
       }
+      const extraModelMs = deps.byokRunTimeoutMs === undefined
+        ? (challengeLease ? CHALLENGE_CAPS.timeoutMs : 0) + (fixLease ? CHALLENGE_CAPS.timeoutMs : 0)
+        : 0;
+      const runTimeoutMs = (deps.byokRunTimeoutMs ?? BYOK_CAPS.runTimeoutMs) + extraModelMs;
       if (keyed && (controller.signal.aborted || res.closed)) {
         onClose();
         if (!res.headersSent) {
-          sendJson(res, 408, { error: byokTimeoutMessage() }, pathname);
+          sendJson(res, 408, { error: byokTimeoutMessage(runTimeoutMs) }, pathname);
         }
         return;
       }
@@ -519,14 +523,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
           deps.trustRailwayProxy ?? trustsRailwayProxy(),
         ),
       });
-      const extraModelMs = deps.byokRunTimeoutMs === undefined
-        ? (challengeLease ? CHALLENGE_CAPS.timeoutMs : 0) + (fixLease ? CHALLENGE_CAPS.timeoutMs : 0)
-        : 0;
       const report = keyed
-        ? await withRunCap(scan, (deps.byokRunTimeoutMs ?? BYOK_CAPS.runTimeoutMs) + extraModelMs, () => controller.abort())
+        ? await withRunCap(scan, runTimeoutMs, () => controller.abort())
         : await scan;
       if (controller.signal.aborted) {
-        throw new ByokRunCanceled();
+        throw new ByokRunCanceled(runTimeoutMs);
       }
       const secrets = liveSecrets(leases);
       const clean = scrubReport(report, secrets);

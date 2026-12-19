@@ -267,7 +267,8 @@ function wireForm(): void {
         }
         const keysPanel = document.querySelector("#byok");
         const target = selectedValue("#remediation-target");
-        if (keysPanel instanceof HTMLDetailsElement && keysPanel.open && (target === "claude-opus-5-5" || target === "codex")) {
+        const panelOpen = keysPanel instanceof HTMLDetailsElement && keysPanel.open;
+        if ((panelOpen || fix.length > 0) && (target === "claude-opus-5-5" || target === "codex")) {
           payload.remediationTarget = target;
         }
         if (secrets.length > 0) {

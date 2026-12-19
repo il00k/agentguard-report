@@ -58,8 +58,8 @@ export type GrokUse =
   | { mode: "byok"; outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" };
 
 export class ByokRunCanceled extends Error {
-  constructor() {
-    super(byokTimeoutMessage());
+  constructor(timeoutMs: number = BYOK_CAPS.runTimeoutMs) {
+    super(byokTimeoutMessage(timeoutMs));
     this.name = "ByokRunCanceled";
   }
 }
@@ -144,8 +144,9 @@ export function byokTableMessage(): string {
   return "Bring-your-own-key scans are at capacity. Scan without a key, or try again later.";
 }
 
-export function byokTimeoutMessage(caps: ByokCaps = BYOK_CAPS): string {
-  const seconds = Math.round(caps.runTimeoutMs / 1000);
+export function byokTimeoutMessage(capsOrMs: ByokCaps | number = BYOK_CAPS): string {
+  const timeoutMs = typeof capsOrMs === "number" ? capsOrMs : capsOrMs.runTimeoutMs;
+  const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
   return `This scan hit the ${String(seconds)} second limit. No report was saved, and the key was dropped.`;
 }
 

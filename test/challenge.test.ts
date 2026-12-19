@@ -15,6 +15,7 @@ import {
   payloadHasTools,
   verdictsFromModel,
 } from "../src/domain/challenge.ts";
+import { byokTimeoutMessage } from "../src/domain/byok.ts";
 import { PATCH_REVIEW_NOTE } from "../src/domain/challenge-copy.ts";
 import { findingFixPrompt, reportFixPrompt } from "../src/domain/fix-prompt.ts";
 import type { Finding } from "../src/domain/model.ts";
@@ -196,6 +197,12 @@ test("findings past the challenge cap stay visible with an uncertain verdict", a
   if (outcome.use.mode === "byok") {
     assert.equal(outcome.use.outcome, "capped");
   }
+});
+
+test("a challenge timeout message can name the extended run limit", () => {
+  assert.match(byokTimeoutMessage(160_000), /160 second limit/);
+  assert.match(byokTimeoutMessage(), /120 second limit/);
+  assert.match(byokTimeoutMessage(40), /1 second limit/);
 });
 
 test("a rejected challenge key leaves findings visible", async () => {
