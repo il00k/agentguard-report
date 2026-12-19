@@ -121,6 +121,14 @@ button, .text-button, .sample-cta {
   cursor: pointer;
   white-space: nowrap;
 }
+.sample-cta {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
+  text-align: center;
+}
 button.quiet, .text-button, .sample-cta {
   background: var(--card);
   color: var(--ink);
