@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { isRecord, readNumber, readString } from "../boundary/json.ts";
 import { redactText } from "../boundary/redact.ts";
-import { readSnippet } from "../boundary/snippet.ts";
+import { readChallengeEvidence } from "../boundary/challenge-evidence.ts";
 import { scrubText } from "./byok.ts";
 import {
   challengeCappedNote,
@@ -414,8 +414,8 @@ export function anthropicFixBody(inputs: ChallengeInput[], model: string, token:
 }
 
 export function contextForFinding(repoDir: string, finding: Finding): string {
-  const snippet = readSnippet(repoDir, finding.path, finding.startLine, finding.endLine);
-  return snippet.length > 0 ? snippet : finding.snippet;
+  const evidence = readChallengeEvidence(repoDir, finding);
+  return evidence.length > 0 ? evidence : finding.snippet;
 }
 
 function ranked(findings: Finding[]): Finding[] {

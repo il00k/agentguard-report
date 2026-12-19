@@ -4,6 +4,7 @@ import { isSecretPath, redactText } from "./redact.ts";
 
 const MAX_LINES = 12;
 const MAX_LINE = 240;
+const SNIPPET_MAX_BYTES = 1_000_000;
 
 export function toRepoPath(repoDir: string, rawPath: string): string | undefined {
   if (rawPath.includes("\0")) {
@@ -28,9 +29,9 @@ export function toRepoPath(repoDir: string, rawPath: string): string | undefined
   return relative.split(path.sep).join("/");
 }
 
-export function readSnippet(repoDir: string, repoPath: string, startLine: number, endLine: number): string {
+export function readRepoText(repoDir: string, repoPath: string, maxBytes: number): { ok: true; text: string } | { ok: false; note: string } {
   if (isSecretPath(repoPath)) {
-    return "[snippet withheld because this file looks like a secret store]";
+    return { ok: false, note: "[snippet withheld because this file looks like a secret store]" };
   }
   const root = path.resolve(repoDir);
   let rootReal = root;
@@ -44,34 +45,38 @@ export function readSnippet(repoDir: string, repoPath: string, startLine: number
   try {
     real = fs.realpathSync(absolute);
   } catch {
-    return "[snippet unavailable]";
+    return { ok: false, note: "[snippet unavailable]" };
   }
   const relative = path.relative(rootReal, real);
   if (relative.startsWith("..") || path.isAbsolute(relative)) {
-    return "[snippet withheld because the path escapes the checkout]";
+    return { ok: false, note: "[snippet withheld because the path escapes the checkout]" };
   }
-  let text: string;
   try {
     const stat = fs.lstatSync(real);
-    if (!stat.isFile() || stat.size > 1_000_000) {
-      return "[snippet unavailable]";
+    if (!stat.isFile() || stat.size > maxBytes) {
+      return { ok: false, note: "[snippet unavailable]" };
     }
-    text = fs.readFileSync(real, "utf8");
+    return { ok: true, text: fs.readFileSync(real, "utf8") };
   } catch {
-    return "[snippet unavailable]";
+    return { ok: false, note: "[snippet unavailable]" };
   }
-  const lines = text.split(/\r?\n/);
+}
+
+export function numberedLine(lineNumber: number, line: string): string {
+  const clipped = line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line;
+  return `${String(lineNumber).padStart(4, " ")}  ${clipped}`;
+}
+
+export function readSnippet(repoDir: string, repoPath: string, startLine: number, endLine: number): string {
+  const file = readRepoText(repoDir, repoPath, SNIPPET_MAX_BYTES);
+  if (!file.ok) {
+    return file.note;
+  }
+  const lines = file.text.split(/\r?\n/);
   const start = Math.max(1, startLine);
   const end = Math.max(start, endLine);
   const from = Math.max(1, start - 2);
   const to = Math.min(lines.length, Math.max(end + 2, from + MAX_LINES - 1));
   const slice = lines.slice(from - 1, Math.min(to, from - 1 + MAX_LINES));
-  const body = slice
-    .map((line, index) => {
-      const number = String(from + index).padStart(4, " ");
-      const clipped = line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line;
-      return `${number}  ${clipped}`;
-    })
-    .join("\n");
-  return redactText(body);
+  return redactText(slice.map((line, index) => numberedLine(from + index, line)).join("\n"));
 }
