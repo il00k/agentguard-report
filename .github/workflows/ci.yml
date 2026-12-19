@@ -86,6 +86,4 @@ jobs:
           mkdir -p data/trivy-cache
           trivy fs --download-db-only --cache-dir data/trivy-cache
       - name: Click through the app
-        env:
-          AGENTGUARD_ENABLE_DEMO: "1"
         run: pnpm test:e2e

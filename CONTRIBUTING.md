@@ -13,9 +13,9 @@ pnpm test:e2e
 pnpm start
 ```
 
-`pnpm test:e2e` is the Playwright click-through. It starts the app with `AGENTGUARD_ENABLE_DEMO=1` and needs the scanner binaries, because it opens the sample report those binaries produce. Install Chromium once with `pnpm exec playwright install chromium`.
+`pnpm test:e2e` is the Playwright click-through. It opens the synthetic sample report, which is built from fake example data in memory. Install Chromium once with `pnpm exec playwright install chromium`.
 
-`pnpm start` listens on port 8080. Open http://127.0.0.1:8080.
+`pnpm start` listens on port 8080. Open http://127.0.0.1:8080. The landing page keeps **Bring your own keys** above the scan-flow diagram and the expandable feature cards. Hosted mode asks for one Grok Build or xAI key on Auto. Set `AGENTGUARD_SELF_HOSTED=1` to show model ID fields.
 
 Scanner binaries are optional for the unit tests. Install them when you want a fixture scan to exercise every engine:
 
@@ -44,4 +44,4 @@ Put an original rule in `rules/agentguard.yml`. Give it `agentguard-top10`, `age
 
 ## Reports
 
-A GitHub scan is kept in the owning browser session at `owner--repo`. Scanning again in that browser replaces the previous session report. **Clear** deletes it. The sample fixture uses `.sample--planted-agent`, which cannot collide with a GitHub owner, and it is seeded only when `AGENTGUARD_ENABLE_DEMO=1`.
+A GitHub scan is kept in the owning browser session at `owner--repo`. Scanning again in that browser replaces the previous session report. **Clear** deletes it. The sample report uses `.sample--planted-agent`, which cannot collide with a GitHub owner. It is always seeded from synthetic example data. The page labels that data as fake.

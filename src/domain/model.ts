@@ -111,7 +111,7 @@ export type Finding = {
 };
 
 export type ChallengePass = {
-  provider: "openai" | "gemini";
+  provider: "openai" | "gemini" | "xai";
   model: string;
   outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped";
 };

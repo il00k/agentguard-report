@@ -13,7 +13,7 @@
       <div class="frame bar">
         <a class="mark" href="/">AgentGuard Report</a>
         <nav class="nav" aria-label="Site">
-          <a data-sample-link hidden href="/report/.sample--planted-agent">Sample report</a>
+          <a data-sample-link href="/report/.sample--planted-agent">Sample report (fake data)</a>
           <a href="https://github.com/il00k/agentguard-report">GitHub</a>
         </nav>
       </div>
@@ -47,33 +47,43 @@
                 <li>Restrict the key to the chat endpoint and the model you need, and set a low tokens-per-minute limit.</li>
               </ol>
             </div>
-            <label for="xai-key">xAI API key</label>
+            <label for="xai-key">Grok Build / xAI API key</label>
             <div class="byok-row">
               <input id="xai-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
               <button id="byok-clear" class="quiet" type="button">Clear key</button>
             </div>
-            <label for="challenge-provider">Challenge model</label>
-            <select id="challenge-provider">
-              <option value="openai" selected>GPT-6.2 Sol (recommended)</option>
-              <option value="gemini">Gemini 4 (fallback)</option>
-            </select>
-            <label for="challenge-key">Challenge API key</label>
-            <div class="byok-row">
-              <input id="challenge-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
-              <button id="challenge-clear" class="quiet" type="button">Clear challenge key</button>
+            <p class="byok-clear-help" id="hosted-auto-note">Keep model selection on Auto. Grok picks the models under the hood for explanations and the advisory challenge pass.</p>
+            <div id="self-hosted-models" hidden>
+              <label for="grok-model">Grok model ID</label>
+              <input id="grok-model" type="text" spellcheck="false" autocomplete="off" />
+              <label for="challenge-provider">Challenge provider</label>
+              <select id="challenge-provider">
+                <option value="xai">Grok / xAI</option>
+                <option value="openai" selected>GPT-6.2 Sol</option>
+                <option value="gemini">Gemini 4</option>
+              </select>
+              <label for="challenge-model">Challenge model ID</label>
+              <input id="challenge-model" type="text" spellcheck="false" autocomplete="off" />
+              <label for="challenge-key">Challenge API key</label>
+              <div class="byok-row">
+                <input id="challenge-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
+                <button id="challenge-clear" class="quiet" type="button">Clear challenge key</button>
+              </div>
+              <p class="byok-clear-help">Self-hosted Docker can use a newer model ID here when a better model ships. A likely false positive stays on the report beside the original scanner finding.</p>
+              <label for="remediation-target">Remediation target</label>
+              <select id="remediation-target">
+                <option value="claude-opus-5-5" selected>Claude Opus 5.5</option>
+                <option value="codex">Codex</option>
+              </select>
+              <label for="fix-model">Fix model ID</label>
+              <input id="fix-model" type="text" spellcheck="false" autocomplete="off" />
+              <label for="fix-key">Fix API key</label>
+              <div class="byok-row">
+                <input id="fix-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
+                <button id="fix-clear" class="quiet" type="button">Clear fix key</button>
+              </div>
+              <p class="byok-clear-help" id="patch-review-note">Every AI-generated patch is a candidate that must be re-scanned, tested, and human-reviewed before shipping.</p>
             </div>
-            <p class="byok-clear-help">The challenge pass re-reads each finding against the scanned code. GPT-6.2 Sol is the default. Gemini 4 is the fallback. A likely false positive stays on the report beside the original scanner finding.</p>
-            <label for="remediation-target">Remediation target</label>
-            <select id="remediation-target">
-              <option value="claude-opus-5-5" selected>Claude Opus 5.5</option>
-              <option value="codex">Codex</option>
-            </select>
-            <label for="fix-key">Fix API key</label>
-            <div class="byok-row">
-              <input id="fix-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
-              <button id="fix-clear" class="quiet" type="button">Clear fix key</button>
-            </div>
-            <p class="byok-clear-help" id="patch-review-note">Every AI-generated patch is a candidate that must be re-scanned, tested, and human-reviewed before shipping.</p>
             <p class="byok-clear-help" id="byok-clear-help">Clear key empties the key field in this browser. It does not contact the server. The field is also cleared when a scan request is sent. If a scan is already running, the server holds that key in memory until the run finishes, fails, the browser disconnects, or a cap hits, then drops that copy.</p>
             <label class="byok-confirm" for="byok-confirm">
               <input id="byok-confirm" type="checkbox" />
@@ -86,7 +96,98 @@
             </div>
           </div>
         </details>
-        <p class="secondary"><a class="sample-cta" id="sample-link" data-sample-link hidden href="/report/.sample--planted-agent">Open the sample report</a></p>
+        <p class="secondary"><a class="sample-cta" id="sample-link" data-sample-link href="/report/.sample--planted-agent">Open the sample report (fake example data)</a></p>
+      </section>
+      <section class="how" id="how" aria-labelledby="how-heading">
+        <h2 id="how-heading">How AgentGuard works</h2>
+        <p class="how-lead">Read the key section above before you paste a key. The diagram and cards below explain hosted Auto, self-hosted model IDs, and the review loop.</p>
+        <figure class="scan-flow-figure" id="scan-flow">
+          <figcaption>Scan flow</figcaption>
+          <ol class="scan-flow">
+            <li>
+              <span class="scan-flow-step">1</span>
+              <strong>6 static engines</strong>
+              <span>Six isolated scanner processes.</span>
+            </li>
+            <li>
+              <span class="scan-flow-step">2</span>
+              <strong>Unified SARIF 2.1.0</strong>
+              <span>One normalized report, with JSON and SARIF exports.</span>
+            </li>
+            <li>
+              <span class="scan-flow-step">3</span>
+              <strong>Advisory challenge-agent pass</strong>
+              <span>Zero-tool review on Grok Auto when a hosted key is sent.</span>
+            </li>
+            <li>
+              <span class="scan-flow-step">4</span>
+              <strong>Fix-and-review loop</strong>
+              <span>Confirm, dismiss, re-scan, and review before shipping.</span>
+            </li>
+          </ol>
+        </figure>
+        <div class="feature-cards" id="feature-cards">
+          <details class="feature-card" id="feature-byok-paths">
+            <summary>
+              <span class="feature-card-copy">
+                <span class="feature-card-title">Hosted Auto and self-hosted models</span>
+                <span class="feature-card-teaser">Hosted visitors enter one Grok key. Self-hosted Docker can pick model IDs.</span>
+              </span>
+            </summary>
+            <div class="feature-card-body">
+              <p>The <strong>Bring your own keys</strong> section stays on the scan form so you can read the warning before you paste a key. A scan still runs with the key field left blank.</p>
+              <p><strong>Hosted mode.</strong> Enter one <strong>Grok Build / xAI API key</strong> and keep model selection on Auto. Grok picks the models under the hood. That same key writes explanations and runs the advisory challenge pass.</p>
+              <p><strong>Self-hosted Docker mode.</strong> Set <code>AGENTGUARD_SELF_HOSTED=1</code>. The form then shows model ID fields. You can type a newer model ID when a better model ships. Challenge and fix keys stay available for self-hosted provider support.</p>
+            </div>
+          </details>
+          <details class="feature-card" id="feature-stack">
+            <summary>
+              <span class="feature-card-copy">
+                <span class="feature-card-title">Why the stack is built this way</span>
+                <span class="feature-card-teaser">Isolated engines, advisory JSON verdicts, human review, and session-only reports.</span>
+              </span>
+            </summary>
+            <div class="feature-card-body">
+              <p>Each static engine runs as its own process. Those processes do not receive API keys. A missing binary skips that engine and the rest of the scan still finishes.</p>
+              <p>The challenge pass is advisory. The model call has no tools. Repository text is fenced as untrusted data. The model must return JSON with a verdict of <code>confirmed</code>, <code>likely_false_positive</code>, or <code>uncertain</code>. Malformed output becomes <code>uncertain</code>. A likely false positive never deletes the original finding.</p>
+              <p>Remediation stays under human review. Copied fix prompts and any candidate patch say the change must be re-scanned, tested, and reviewed before shipping.</p>
+              <p>A user report stays in the browser session that ran the scan. <strong>Clear</strong> deletes it. This repository is MIT licensed. Rules under <code>rules/</code> are original. Scanner binaries keep their own licenses and run as separate programs.</p>
+            </div>
+          </details>
+          <details class="feature-card" id="feature-switching">
+            <summary>
+              <span class="feature-card-copy">
+                <span class="feature-card-title">How agent switching works</span>
+                <span class="feature-card-teaser">Hosted Auto hides the pickers. Self-hosted Docker shows model IDs.</span>
+              </span>
+            </summary>
+            <div class="feature-card-body">
+              <p>On the hosted site, leave model selection on Auto. One Grok Build / xAI key covers explanations and the challenge pass. The hosted form does not ask for a second provider key.</p>
+              <p>On self-hosted Docker, open <strong>Bring your own keys</strong> to choose a challenge provider and type a model ID. <strong>Remediation target</strong> chooses the fix API family. The fix model ID can name a newer model.</p>
+              <p>The next scan does not receive keys from the previous run.</p>
+            </div>
+          </details>
+          <details class="feature-card" id="feature-checks">
+            <summary>
+              <span class="feature-card-copy">
+                <span class="feature-card-title">How checks run</span>
+                <span class="feature-card-teaser">Six static engines, then an optional advisory false-positive challenge pass.</span>
+              </span>
+            </summary>
+            <div class="feature-card-body">
+              <p>The scan clones a public GitHub repository into a temporary directory, then runs six engines.</p>
+              <ul>
+                <li><strong>cfgaudit</strong> reads agent configs and skills.</li>
+                <li><strong>zizmor</strong> checks GitHub Actions security.</li>
+                <li><strong>actionlint</strong> checks workflow syntax.</li>
+                <li><strong>Opengrep</strong> checks code and model-output sinks with this repository's original rules.</li>
+                <li><strong>Trivy</strong> checks dependencies, infrastructure, and secrets.</li>
+                <li><strong>shellcheck</strong> checks shell scripts.</li>
+              </ul>
+              <p>Findings that share a file, a starting line, and the same primary OWASP categories become one card. The report exports as JSON and SARIF 2.1.0. If a hosted Grok key is present, the advisory pass re-reads each finding on Auto. You then confirm or dismiss findings. Dismissed findings stay inspectable.</p>
+            </div>
+          </details>
+        </div>
       </section>
       <section class="checks">
         <h2>What a scan checks</h2>

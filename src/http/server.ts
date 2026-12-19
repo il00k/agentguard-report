@@ -48,6 +48,8 @@ import { captureServerError } from "../observability/sentry.ts";
 import { FetchError, fetchPublicRepo } from "../scan/fetch-repo.ts";
 import { scanDirectory } from "../scan/pipeline.ts";
 import { parseReport, type ReportStore } from "../store/reports.ts";
+import { deploymentModels, modelOverride, selfHosted, type DeploymentModels } from "../domain/deployment.ts";
+import { challengeModelFor } from "../domain/challenge.ts";
 
 export class ScanBusy extends Error {
   constructor(message: string) {
@@ -66,6 +68,9 @@ export type ScanExecution = {
   challengeKey?: KeyLease;
   fixKey?: KeyLease;
   challengeProvider?: ChallengeProvider;
+  challengeModel?: string;
+  grokModel?: string;
+  fixModel?: string;
   remediationTarget?: RemediationTarget;
   signal?: AbortSignal;
   onGrok?: (use: GrokUse) => void;
@@ -87,6 +92,8 @@ export type AppDeps = {
   fetchImpl?: typeof fetch;
   trustRailwayProxy?: boolean;
   demoEnabled?: boolean;
+  selfHosted?: boolean;
+  models?: DeploymentModels;
 };
 
 export const SESSION_COOKIE = "agentguard_session";
@@ -279,7 +286,15 @@ function sessionCookie(tokenHex: string, secure: boolean, clear = false): string
 }
 
 function demoEnabled(deps: AppDeps): boolean {
-  return deps.demoEnabled ?? process.env.AGENTGUARD_ENABLE_DEMO === "1";
+  return deps.demoEnabled ?? (isReportId(SAMPLE_REPORT_ID) && deps.store.readSample(SAMPLE_REPORT_ID) !== undefined);
+}
+
+function hostedMode(deps: AppDeps): boolean {
+  return !(deps.selfHosted ?? selfHosted());
+}
+
+function modelsFor(deps: AppDeps): DeploymentModels {
+  return deps.models ?? deploymentModels();
 }
 
 function isSampleId(id: string): boolean {
@@ -287,7 +302,7 @@ function isSampleId(id: string): boolean {
 }
 
 function reportForRequest(deps: AppDeps, req: http.IncomingMessage, id: ReportId): Report | undefined {
-  if (demoEnabled(deps) && isSampleId(id)) {
+  if (isSampleId(id)) {
     const sample = deps.store.readSample(id);
     if (sample) {
       return sample;
@@ -329,6 +344,9 @@ async function scanUrl(
     challengeKey?: KeyLease;
     fixKey?: KeyLease;
     challengeProvider?: ChallengeProvider;
+    challengeModel?: string;
+    grokModel?: string;
+    fixModel?: string;
     remediationTarget?: RemediationTarget;
     signal?: AbortSignal;
     onGrok?: (use: GrokUse) => void;
@@ -403,6 +421,9 @@ async function scanUrl(
     challengeKey: args.challengeKey,
     fixKey: args.fixKey,
     challengeProvider: args.challengeProvider,
+    challengeModel: args.challengeModel,
+    grokModel: args.grokModel,
+    fixModel: args.fixModel,
     remediationTarget: args.remediationTarget,
     signal: shared?.signal ?? args.signal,
     onGrok: args.onGrok,
@@ -469,6 +490,9 @@ async function scanOne(input: ScanExecution): Promise<Report> {
       challengeKey: input.challengeKey,
       fixKey: input.fixKey,
       challengeProvider: input.challengeProvider,
+      challengeModel: input.challengeModel,
+      grokModel: input.grokModel,
+      fixModel: input.fixModel,
       remediationTarget: input.remediationTarget,
       signal: input.signal,
       onGrok: input.onGrok,
@@ -526,7 +550,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     for (const id of ENGINE_IDS) {
       engines[id] = resolveBinary(id) !== undefined;
     }
-    sendJson(res, 200, { ok: true, engines, demoEnabled: demoEnabled(deps) }, pathname);
+    sendJson(res, 200, {
+      ok: true,
+      engines,
+      demoEnabled: demoEnabled(deps),
+      selfHosted: !hostedMode(deps),
+      models: modelsFor(deps),
+    }, pathname);
     return;
   }
   if (method === "GET" && pathname === "/api/reports") {
@@ -609,9 +639,15 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       return;
     }
     const lease = header.state === "present" ? header.lease : undefined;
-    const challengeLease = challengeHeader.state === "present" ? leaseKey(challengeHeader.key) : undefined;
+    const hosted = hostedMode(deps);
+    const models = modelsFor(deps);
+    const challengeLease = challengeHeader.state === "present"
+      ? leaseKey(challengeHeader.key)
+      : hosted && lease
+        ? lease
+        : undefined;
     const fixLease = fixHeader.state === "present" ? leaseKey(fixHeader.key) : undefined;
-    const leases = [lease, challengeLease, fixLease];
+    const leases = [lease, challengeLease === lease ? undefined : challengeLease, fixLease];
     const keyed = leases.some((item) => item !== undefined);
     const controller = new AbortController();
     let clientGone = false;
@@ -665,20 +701,31 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       }
       let use: GrokUse | undefined;
       let challengeUse: ChallengeUse | undefined;
-      if (challengeLease) {
+      if (challengeLease && challengeLease !== lease) {
         const providerIssue = challengeProviderIssue(payload.challengeProvider);
         if (providerIssue) {
           sendJson(res, 400, { error: providerIssue }, pathname);
           return;
         }
       }
-      const challengeProvider = challengeProviderFrom(payload.challengeProvider);
+      const challengeProvider = hosted && challengeLease === lease
+        ? "xai"
+        : challengeProviderFrom(payload.challengeProvider ?? models.challengeProvider);
+      const challengeModel = challengeModelFor(
+        challengeProvider,
+        modelOverride(!hosted, payload.challengeModel, models.challengeModel),
+      );
+      const grokModel = modelOverride(!hosted, payload.grokModel, models.grok);
+      const fixModel = modelOverride(!hosted, payload.fixModel, models.fixModel);
       const remediationTarget = remediationTargetFrom(payload.remediationTarget);
       const scan = scanUrl(payload.url, deps, {
         byok: lease,
         challengeKey: challengeLease,
         fixKey: fixLease,
         challengeProvider,
+        challengeModel,
+        grokModel,
+        fixModel,
         remediationTarget,
         signal: controller.signal,
         onGrok: (next) => {
@@ -758,7 +805,17 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     return;
   }
   if (method === "GET" && pathname === "/") {
-    sendFile(res, path.join(deps.webDir, "index.html"), "text/html; charset=utf-8", pathname);
+    fs.readFile(path.join(deps.webDir, "index.html"), (error, data) => {
+      if (error) {
+        send(res, 404, "Not found", "text/plain; charset=utf-8", pathname);
+        return;
+      }
+      const html = hostedMode(deps)
+        ? data.toString("utf8")
+        : data.toString("utf8").replace("<body class=\"landing\">", "<body class=\"landing\" data-self-hosted=\"1\">");
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", ...headersFor(pathname) });
+      res.end(html);
+    });
     return;
   }
   const pageMatch = /^\/report\/([^/]+)$/.exec(pathname);

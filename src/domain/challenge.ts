@@ -41,6 +41,7 @@ export {
 export const CHALLENGE_MODELS: Record<ChallengeProvider, string> = {
   openai: "gpt-6.2-sol",
   gemini: "gemini-4-neon",
+  xai: "grok-4-fast",
 };
 
 export const REMEDIATION_MODELS: Record<RemediationTarget, string> = {
@@ -137,7 +138,7 @@ export function challengeProviderIssue(value: unknown): string | undefined {
   if (typeof value === "string" && isChallengeProvider(value)) {
     return undefined;
   }
-  return "Choose GPT-6.2 Sol or Gemini 4 for the challenge pass.";
+  return "Choose a supported challenge provider.";
 }
 
 export function remediationTargetFrom(value: unknown): RemediationTarget | undefined {
@@ -145,7 +146,7 @@ export function remediationTargetFrom(value: unknown): RemediationTarget | undef
 }
 
 export function challengeModelFor(provider: ChallengeProvider, requested: unknown): string {
-  if (typeof requested === "string" && requested.trim() === CHALLENGE_MODELS[provider]) {
+  if (typeof requested === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(requested.trim())) {
     return requested.trim();
   }
   return CHALLENGE_MODELS[provider];
@@ -616,7 +617,7 @@ export async function challengeFindings(
         read: geminiContent,
       }
     : {
-        url: "https://api.openai.com/v1/chat/completions",
+        url: provider === "xai" ? "https://api.x.ai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions",
         headers: { "content-type": "application/json", authorization: `Bearer ${secret}` } as Record<string, string>,
         body: openaiChallengeBody(inputs, model, token),
         read: openaiContent,
@@ -660,6 +661,7 @@ export type FixOptions = {
   maxFindings?: number;
   signal?: AbortSignal;
   repoDir?: string;
+  model?: string;
 };
 
 export async function generateCandidatePatches(
@@ -672,7 +674,7 @@ export async function generateCandidatePatches(
   if (!secret || target === undefined) {
     return { findings, use: { mode: "skipped" } };
   }
-  const model = REMEDIATION_MODELS[target];
+  const model = options.model && options.model.trim().length > 0 ? options.model.trim() : REMEDIATION_MODELS[target];
   const selected = ranked(findings).slice(0, options.maxFindings ?? CHALLENGE_CAPS.maxFindings);
   if (selected.length === 0) {
     return { findings, use: { mode: "byok", target, model, outcome: "ok" } };

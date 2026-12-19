@@ -132,9 +132,13 @@ test("OpenAI and Gemini challenge requests carry no tools", async () => {
   };
   const openai = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "openai" });
   const gemini = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "gemini" });
-  assert.equal(seen.length, 2);
+  const xai = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "xai", model: "grok-4-fast" });
+  assert.equal(seen.length, 3);
   assert.equal(seen[0]?.url, "https://api.openai.com/v1/chat/completions");
   assert.match(seen[1]?.url ?? "", /gemini-4-neon:generateContent/);
+  assert.equal(seen[2]?.url, "https://api.x.ai/v1/chat/completions");
+  assert.equal((seen[2]?.body as { model?: string } | undefined)?.model, "grok-4-fast");
+  assert.equal(xai.findings[0]?.challenge?.verdict, "likely_false_positive");
   assert.equal(payloadHasTools(seen[0]?.body), false);
   assert.equal(payloadHasTools(seen[1]?.body), false);
   assert.equal(payloadHasTools(geminiChallengeBody([], "abc")), false);

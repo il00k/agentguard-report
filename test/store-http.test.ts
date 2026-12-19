@@ -391,39 +391,25 @@ test("DELETE removes the session report so later reads and exports return 404", 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("the public sample is readable without a cookie only when demo is enabled", async () => {
+test("the public sample is readable without a cookie when it is seeded", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-demo-"));
   const store = openStore();
   store.saveSample(sampleReport());
-  const closed = createApp({
-    store,
-    rulesDir: dir,
-    trivyCacheDir: dir,
-    webDir: path.join(root, "web"),
-    demoEnabled: false,
-  });
-  const closedPort = await listen(closed);
-  const hidden = await fetch(`http://127.0.0.1:${String(closedPort)}/api/reports/${SAMPLE_REPORT_ID}`);
-  assert.equal(hidden.status, 404);
-  const hiddenHealth = (await (await fetch(`http://127.0.0.1:${String(closedPort)}/api/health`)).json()) as {
-    demoEnabled?: boolean;
-  };
-  assert.equal(hiddenHealth.demoEnabled, false);
-  await closeServer(closed);
   const open = createApp({
     store,
     rulesDir: dir,
     trivyCacheDir: dir,
     webDir: path.join(root, "web"),
-    demoEnabled: true,
   });
   const openPort = await listen(open);
   const shown = await fetch(`http://127.0.0.1:${String(openPort)}/api/reports/${SAMPLE_REPORT_ID}`);
   assert.equal(shown.status, 200);
   const shownHealth = (await (await fetch(`http://127.0.0.1:${String(openPort)}/api/health`)).json()) as {
     demoEnabled?: boolean;
+    selfHosted?: boolean;
   };
   assert.equal(shownHealth.demoEnabled, true);
+  assert.equal(shownHealth.selfHosted, false);
   const exported = await fetch(`http://127.0.0.1:${String(openPort)}/api/reports/${SAMPLE_REPORT_ID}/export.json`);
   assert.equal(exported.status, 200);
   await closeServer(open);
@@ -431,17 +417,21 @@ test("the public sample is readable without a cookie only when demo is enabled",
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("fresh server boot without demo creates no reports.db and needs no planted fixture tree", { timeout: 20_000 }, async () => {
+test("fresh server boot seeds a synthetic sample and creates no reports.db", { timeout: 20_000 }, async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-boot-"));
   assert.equal(fs.existsSync(path.join(root, "fixtures", "planted-agent")), false);
   await withServer({ AGENTGUARD_DATA: dataDir }, async (port) => {
     const health = await waitForHealth(port);
     const body = (await health.json()) as { ok?: boolean; demoEnabled?: boolean };
     assert.equal(body.ok, true);
-    assert.equal(body.demoEnabled, false);
+    assert.equal(body.demoEnabled, true);
     assert.equal(fs.existsSync(path.join(dataDir, "reports.db")), false);
     const sample = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${SAMPLE_REPORT_ID}`);
-    assert.equal(sample.status, 404);
+    assert.equal(sample.status, 200);
+    const report = (await sample.json()) as { source?: { name?: string }; findings?: Array<{ path?: string; message?: string }> };
+    assert.equal(report.source?.name, "synthetic-example");
+    assert.equal(report.findings?.some((finding) => finding.path?.startsWith("examples/")), true);
+    assert.equal(report.findings?.some((finding) => finding.message?.includes("Synthetic example")), true);
     const listed = await fetch(`http://127.0.0.1:${String(port)}/api/reports`);
     assert.equal(listed.status, 404);
   });
@@ -667,12 +657,32 @@ test("the session store evicts the oldest report when the cap is reached", () =>
   store.close();
 });
 
-test("health demoEnabled is true when the demo server is enabled", { timeout: 30_000 }, async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-demo-boot-"));
-  await withServer({ AGENTGUARD_DATA: dataDir, AGENTGUARD_ENABLE_DEMO: "1" }, async (port) => {
+test("self-hosted health exposes configurable model defaults", { timeout: 30_000 }, async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-self-hosted-"));
+  await withServer({
+    AGENTGUARD_DATA: dataDir,
+    AGENTGUARD_SELF_HOSTED: "1",
+    AGENTGUARD_CHALLENGE_MODEL: "future-challenge-model",
+    AGENTGUARD_FIX_MODEL: "future-fix-model",
+  }, async (port) => {
     const health = await waitForHealth(port);
-    const body = (await health.json()) as { demoEnabled?: boolean };
+    const body = (await health.json()) as { selfHosted?: boolean; models?: { challengeModel?: string; fixModel?: string } };
+    assert.equal(body.selfHosted, true);
+    assert.equal(body.models?.challengeModel, "future-challenge-model");
+    assert.equal(body.models?.fixModel, "future-fix-model");
+  });
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("health reports hosted Auto defaults and a seeded synthetic sample", { timeout: 30_000 }, async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-demo-boot-"));
+  await withServer({ AGENTGUARD_DATA: dataDir }, async (port) => {
+    const health = await waitForHealth(port);
+    const body = (await health.json()) as { demoEnabled?: boolean; selfHosted?: boolean; models?: { grok?: string; challengeProvider?: string } };
     assert.equal(body.demoEnabled, true);
+    assert.equal(body.selfHosted, false);
+    assert.equal(body.models?.grok, "grok-4-fast");
+    assert.equal(body.models?.challengeProvider, "xai");
     const sample = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${SAMPLE_REPORT_ID}`);
     assert.equal(sample.status, 200);
     assert.equal(fs.existsSync(path.join(dataDir, "reports.db")), false);
