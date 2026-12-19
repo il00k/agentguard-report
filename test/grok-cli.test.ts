@@ -139,6 +139,7 @@ test("a mocked grok binary runs with shell false, an empty cwd, and no API keys"
   printf 'xai=%s\\n' "\${XAI_API_KEY-}"
   printf 'openai=%s\\n' "\${OPENAI_API_KEY-}"
   printf 'files=%s\\n' "$(ls -A | wc -l)"
+  printf 'prompt=%s\\n' "$(cat prompt.txt 2>/dev/null || true)"
   printf 'args=%s\\n' "$*"
 } > ${JSON.stringify(logFile)}
 printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"{\\"items\\":[{\\"id\\":\\"one\\",\\"impact\\":\\"Impact in src/handler.py at line 4.\\",\\"fix\\":\\"Remove eval.\\"}]}"}'
@@ -156,14 +157,42 @@ printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"
   const completed = await client.complete("Return JSON only.", 5_000);
   assert.equal(completed.ok, true);
   const recorded = fs.readFileSync(logFile, "utf8");
-  assert.match(recorded, /^files=\s*0$/m);
+  assert.match(recorded, /^files=\s*1$/m);
+  assert.match(recorded, /^prompt=Return JSON only\.$/m);
   assert.equal(recorded.includes(`cwd=${process.cwd()}`), false);
   assert.match(recorded, /^xai=$/m);
   assert.match(recorded, /^openai=$/m);
   assert.match(recorded, new RegExp(`^home=${home}$`, "m"));
-  assert.match(recorded, /args=-p Return JSON only\. --output-format json/);
+  assert.match(recorded, /args=--prompt-file prompt\.txt --output-format json/);
+  assert.equal(recorded.includes("Return JSON only."), true);
+  assert.equal(recorded.includes("args=-p"), false);
   assert.equal(recorded.includes("--json-schema"), false);
-  assert.deepEqual(grokCliArgs("Return JSON only.").includes("--json-schema"), false);
+  assert.equal(grokCliArgs().includes("--json-schema"), false);
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("a large CLI prompt is passed through a file instead of argv", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-grok-large-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-grok-large-home-"));
+  fs.mkdirSync(path.join(home, ".grok"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".grok", "auth.json"), "present\n");
+  const logFile = path.join(root, "invoke.json");
+  writeFakeGrok(root, `#!/bin/sh
+printf 'bytes=%s\\n' "$(wc -c < prompt.txt)" > ${JSON.stringify(logFile)}
+printf '%s\\n' '{"type":"result","is_error":false,"text":"{\\"ok\\":true}"}'
+`);
+  const client = createGrokCli({
+    ...LOCAL_ENV,
+    HOME: home,
+    PATH: `${root}:/usr/bin:/bin`,
+    AGENTGUARD_GROK_CLI_BIN: path.join(root, "grok"),
+  });
+  const prompt = `lockfile evidence ${"x".repeat(140_000)}`;
+  const completed = await client.complete(prompt, 5_000);
+  assert.equal(completed.ok, true);
+  const recorded = fs.readFileSync(logFile, "utf8");
+  assert.match(recorded, /^bytes=\s*1400\d+$/m);
   fs.rmSync(root, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true });
 });
@@ -297,6 +326,27 @@ test("CLI challenge keeps findings and falls back to uncertain on malformed outp
   });
   assert.equal(malformed.findings[0]?.challenge?.verdict, "uncertain");
   assert.equal(malformed.findings[0]?.id, "one");
+
+  const unlabeled = await challengeFindings([finding()], async () => {
+    throw new Error("paid API should not be called");
+  }, {
+    env: LOCAL_ENV,
+    model: "gpt-6.2-sol",
+    grokCli: mockClient(JSON.stringify({
+      verdicts: [{
+        id: "one",
+        verdict: "confirmed",
+        confidence: "high",
+        evidence: [{ path: "src/handler.py", line: 4, quote: "eval(user_code)" }],
+        rationale: "Reachable sink.",
+        model: "grok-4-fast",
+      }],
+    })),
+  });
+  assert.equal(unlabeled.use.mode, "cli");
+  if (unlabeled.use.mode === "cli") {
+    assert.equal(unlabeled.use.model, "grok-4-fast");
+  }
 });
 
 test("a challenge BYOK key takes precedence over the local Grok CLI", async () => {

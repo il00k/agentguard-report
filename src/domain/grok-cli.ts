@@ -8,9 +8,7 @@ import { grokCliEnabled, selfHosted } from "./deployment.ts";
 
 export const GROK_CLI_MAX_OUTPUT_BYTES = 512 * 1024;
 
-export const GROK_CLI_ARGS_PREFIX = [
-  "-p",
-] as const;
+export const GROK_CLI_PROMPT_FILE = "prompt.txt";
 
 export const GROK_CLI_ARGS_SUFFIX = [
   "--output-format",
@@ -173,8 +171,8 @@ export function grokCliChildEnv(env: NodeJS.ProcessEnv = process.env, bin?: stri
   return child;
 }
 
-export function grokCliArgs(prompt: string): string[] {
-  return [...GROK_CLI_ARGS_PREFIX, prompt, ...GROK_CLI_ARGS_SUFFIX];
+export function grokCliArgs(promptFile: string = GROK_CLI_PROMPT_FILE): string[] {
+  return ["--prompt-file", promptFile, ...GROK_CLI_ARGS_SUFFIX];
 }
 
 function extractJsonValue(text: string): unknown {
@@ -371,9 +369,11 @@ export function createGrokCli(
       }
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-grok-cli-"));
       try {
+        const promptFile = path.join(cwd, GROK_CLI_PROMPT_FILE);
+        fs.writeFileSync(promptFile, prompt, { encoding: "utf8", mode: 0o600 });
         const spawned = await spawnImpl({
           command: bin,
-          args: grokCliArgs(prompt),
+          args: grokCliArgs(GROK_CLI_PROMPT_FILE),
           cwd,
           env: grokCliChildEnv(env, bin),
           timeoutMs,

@@ -633,7 +633,11 @@ export async function challengeFindings(
     return { findings, use: { mode: "skipped" } };
   }
   if (!secret && cliAllowed) {
-    return challengeFindingsWithCli(findings, options, model);
+    const requested = options.model?.trim();
+    const cliModel = options.provider === "xai" && requested && requested.length > 0
+      ? requested
+      : CHALLENGE_MODELS.xai;
+    return challengeFindingsWithCli(findings, options, cliModel);
   }
   if (!secret) {
     return { findings, use: { mode: "skipped" } };
