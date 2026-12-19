@@ -6,6 +6,16 @@ Open a private security advisory on this GitHub repository, or email the maintai
 
 We will confirm receipt and work on a fix in public once the report is specific enough to reproduce.
 
+## Dependency updates
+
+Mend Renovate manages dependency updates for this repository. The hosted app runs in Interactive mode. [`renovate.json`](renovate.json) enables the Dependency Dashboard issue, which lists pending, open, and closed updates.
+
+Renovate waits 5 days after a release before it proposes that version. The wait is `minimumReleaseAge` in `renovate.json`. A release younger than 5 days stays pending on the Dependency Dashboard.
+
+Non-major updates are grouped. Production `dependencies`, development `devDependencies`, GitHub Actions, and the `Dockerfile` and `Dockerfile.local` base images each get one grouped pull request. Major updates stay ungrouped so a breaking change is reviewed on its own.
+
+GitHub Actions stay pinned to full commit SHAs. Each pin carries a version comment, such as `# v4.4.0`, so Renovate can tell which release the SHA belongs to. `helpers:pinGitHubActionDigests` keeps that pin when Renovate updates an action, so `zizmor` still accepts the workflow.
+
 ## What the server accepts
 
 The scan endpoint accepts only `https://github.com/<owner>/<repo>`. It clones that URL read-only with Git's file protocol disabled, hooks disabled, and symlinks checked out as plain files. A checkout that contains a symlink pointing outside the temp directory, or that exceeds the file and byte limits, is deleted and not scanned.

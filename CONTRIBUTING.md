@@ -27,6 +27,12 @@ AGENTGUARD_REQUIRE_ENGINES=1 pnpm test
 
 The script checks SHA-256 digests for cfgaudit 1.24.0, zizmor 1.33.1, actionlint 1.7.12, Opengrep 2.1.0, and Trivy 0.77.0. `shellcheck` comes from the OS package manager. Set `XAI_API_KEY` when you want Grok explanations. Without it, each finding uses the deterministic explanation. A visitor can pass a key for one scan in the `X-AgentGuard-XAI-Key` header. A challenge key uses `X-AgentGuard-Challenge-Key`, and a fix key uses `X-AgentGuard-Fix-Key`. Our application does not write that key to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. See [SECURITY.md](SECURITY.md).
 
+## Dependency updates
+
+Mend Renovate opens the dependency pull requests. Read [SECURITY.md](SECURITY.md#dependency-updates) for the 5-day `minimumReleaseAge` cooldown, the Dependency Dashboard, and the grouping rules.
+
+Review a grouped non-major pull request as one change. Review each major update on its own pull request. Keep every GitHub Actions `uses:` value on a full commit SHA, and keep the version comment beside that SHA.
+
 ## Add a scanner
 
 1. Add a file under `src/scanners/` that exports a `ScannerPlugin`.
