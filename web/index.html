@@ -88,6 +88,97 @@
         </details>
         <p class="secondary"><a class="sample-cta" id="sample-link" data-sample-link hidden href="/report/.sample--planted-agent">Open the sample report</a></p>
       </section>
+      <section class="how" id="how" aria-labelledby="how-heading">
+        <h2 id="how-heading">How AgentGuard works</h2>
+        <p class="how-lead">Read the key section above before you paste a key. The diagram and cards below explain the scan, the two key paths, and the review loop.</p>
+        <figure class="scan-flow-figure" id="scan-flow">
+          <figcaption>Scan flow</figcaption>
+          <ol class="scan-flow">
+            <li>
+              <span class="scan-flow-step">1</span>
+              <strong>6 static engines</strong>
+              <span>Six isolated scanner processes.</span>
+            </li>
+            <li>
+              <span class="scan-flow-step">2</span>
+              <strong>Unified SARIF 2.1.0</strong>
+              <span>One normalized report, with JSON and SARIF exports.</span>
+            </li>
+            <li>
+              <span class="scan-flow-step">3</span>
+              <strong>Advisory challenge-agent pass</strong>
+              <span>Optional zero-tool review. Findings stay visible.</span>
+            </li>
+            <li>
+              <span class="scan-flow-step">4</span>
+              <strong>Fix-and-review loop</strong>
+              <span>Confirm, dismiss, re-scan, and review before shipping.</span>
+            </li>
+          </ol>
+        </figure>
+        <div class="feature-cards" id="feature-cards">
+          <details class="feature-card" id="feature-byok-paths">
+            <summary>
+              <span class="feature-card-copy">
+                <span class="feature-card-title">Two ways to bring keys</span>
+                <span class="feature-card-teaser">Use one Grok key, or separate keys for the challenge and fix roles.</span>
+              </span>
+            </summary>
+            <div class="feature-card-body">
+              <p>The <strong>Bring your own keys</strong> section stays on the scan form so you can read the warning before you paste a key. Both paths are optional. A scan still runs with every key field left blank.</p>
+              <p><strong>Path A. One Grok Build API key.</strong> Paste an xAI key in <strong>xAI API key</strong> and leave <strong>Challenge API key</strong> and <strong>Fix API key</strong> blank. Grok writes the finding explanations. The challenge pass and candidate patches stay off.</p>
+              <p><strong>Path B. Separate agent keys.</strong> Keep the xAI key optional. Add a challenge key for GPT-6.2 Sol or Gemini 4. That model runs the zero-tool false-positive challenge pass. Add a fix key for Claude Opus 5.5 or Codex when you want a candidate patch. Each key is used only for its own role.</p>
+            </div>
+          </details>
+          <details class="feature-card" id="feature-stack">
+            <summary>
+              <span class="feature-card-copy">
+                <span class="feature-card-title">Why the stack is built this way</span>
+                <span class="feature-card-teaser">Isolated engines, advisory JSON verdicts, human review, and session-only reports.</span>
+              </span>
+            </summary>
+            <div class="feature-card-body">
+              <p>Each static engine runs as its own process. Those processes do not receive API keys. A missing binary skips that engine and the rest of the scan still finishes.</p>
+              <p>The challenge pass is advisory. The model call has no tools. Repository text is fenced as untrusted data. The model must return JSON with a verdict of <code>confirmed</code>, <code>likely_false_positive</code>, or <code>uncertain</code>. Malformed output becomes <code>uncertain</code>. A likely false positive never deletes the original finding.</p>
+              <p>Remediation stays under human review. Copied fix prompts and any candidate patch say the change must be re-scanned, tested, and reviewed before shipping.</p>
+              <p>A user report stays in the browser session that ran the scan. <strong>Clear</strong> deletes it. This repository is MIT licensed. Rules under <code>rules/</code> are original. Scanner binaries keep their own licenses and run as separate programs.</p>
+            </div>
+          </details>
+          <details class="feature-card" id="feature-switching">
+            <summary>
+              <span class="feature-card-copy">
+                <span class="feature-card-title">How agent switching works</span>
+                <span class="feature-card-teaser">Challenge and remediation each have their own model menu and key field.</span>
+              </span>
+            </summary>
+            <div class="feature-card-body">
+              <p>Open <strong>Bring your own keys</strong> to switch roles. <strong>Challenge model</strong> chooses GPT-6.2 Sol or Gemini 4. That choice applies only when a challenge key is sent.</p>
+              <p><strong>Remediation target</strong> chooses Claude Opus 5.5 or Codex. Copied fix prompts name that target. A fix key is used only when you want the server to attach a candidate patch.</p>
+              <p>Grok explanations stay on the xAI key. Switching a dropdown does not move a key from one field to another. The next scan does not receive keys from the previous run.</p>
+            </div>
+          </details>
+          <details class="feature-card" id="feature-checks">
+            <summary>
+              <span class="feature-card-copy">
+                <span class="feature-card-title">How checks run</span>
+                <span class="feature-card-teaser">Six static engines, then an optional advisory false-positive challenge pass.</span>
+              </span>
+            </summary>
+            <div class="feature-card-body">
+              <p>The scan clones a public GitHub repository into a temporary directory, then runs six engines.</p>
+              <ul>
+                <li><strong>cfgaudit</strong> reads agent configs and skills.</li>
+                <li><strong>zizmor</strong> checks GitHub Actions security.</li>
+                <li><strong>actionlint</strong> checks workflow syntax.</li>
+                <li><strong>Opengrep</strong> checks code and model-output sinks with this repository's original rules.</li>
+                <li><strong>Trivy</strong> checks dependencies, infrastructure, and secrets.</li>
+                <li><strong>shellcheck</strong> checks shell scripts.</li>
+              </ul>
+              <p>Findings that share a file, a starting line, and the same primary OWASP categories become one card. If a challenge key is present, the advisory pass re-reads each finding against the scanned snippet. You then confirm or dismiss findings on the report. Dismissed findings stay inspectable.</p>
+            </div>
+          </details>
+        </div>
+      </section>
       <section class="checks">
         <h2>What a scan checks</h2>
         <ul class="check-grid">

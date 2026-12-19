@@ -166,7 +166,14 @@ test.describe("desktop", () => {
     await expect(page.getByLabel("GitHub repository URL")).toBeVisible();
     await expect(page.getByRole("button", { name: "Scan repository" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Clear", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "How AgentGuard works" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "What a scan checks" })).toBeVisible();
+    await expect(page.locator("#byok")).toBeVisible();
+    const byokBox = await page.locator("#byok").boundingBox();
+    const howBox = await page.locator("#how").boundingBox();
+    expect(byokBox).not.toBeNull();
+    expect(howBox).not.toBeNull();
+    expect((byokBox?.y ?? 0) < (howBox?.y ?? 0)).toBe(true);
     await page.getByLabel("GitHub repository URL").fill("https://example.com/owner/repo");
     await page.getByRole("button", { name: "Scan repository" }).click();
     await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
@@ -389,6 +396,39 @@ test.describe("desktop", () => {
     await expect.poll(() => page.evaluate("sessionStorage.getItem('agentguard-grok-note')")).toBeNull();
   });
 
+  test("feature cards expand by click and keyboard, and the scan flow stays in order", async ({ page }) => {
+    await page.goto("/");
+    const cards = page.locator("details.feature-card");
+    await expect(cards).toHaveCount(4);
+    await expect(page.locator("#feature-byok-paths")).toHaveJSProperty("open", false);
+    await expect(page.getByText("Path A. One Grok Build API key.")).toBeHidden();
+    await page.locator("#feature-byok-paths summary").click();
+    await expect(page.locator("#feature-byok-paths")).toHaveJSProperty("open", true);
+    await expect(page.getByText("Path A. One Grok Build API key.")).toBeVisible();
+    await expect(page.getByText("Path B. Separate agent keys.")).toBeVisible();
+    await page.locator("#feature-stack summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#feature-stack")).toHaveJSProperty("open", true);
+    await expect(page.getByText("The challenge pass is advisory.")).toBeVisible();
+    await page.locator("#feature-switching summary").focus();
+    await page.keyboard.press(" ");
+    await expect(page.locator("#feature-switching")).toHaveJSProperty("open", true);
+    await expect(page.locator("#feature-switching")).toContainText("Challenge model");
+    await page.locator("#feature-checks summary").click();
+    await expect(page.getByText("cfgaudit reads agent configs and skills.")).toBeVisible();
+    await page.locator("#feature-byok-paths summary").click();
+    await expect(page.locator("#feature-byok-paths")).toHaveJSProperty("open", false);
+    const steps = page.locator("#scan-flow .scan-flow > li");
+    await expect(steps).toHaveCount(4);
+    await expect(steps.nth(0)).toContainText("6 static engines");
+    await expect(steps.nth(1)).toContainText("Unified SARIF 2.1.0");
+    await expect(steps.nth(2)).toContainText("Advisory challenge-agent pass");
+    await expect(steps.nth(3)).toContainText("Fix-and-review loop");
+    const tops = await steps.evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(4);
+    await noOverflow(page);
+  });
+
   test("the page stays inside the viewport and the action row is one line", async ({ page }) => {
     await page.goto("/");
     await noOverflow(page);
@@ -420,6 +460,19 @@ test.describe("tablet", () => {
     expect(box?.width ?? 0).toBeGreaterThan(80);
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(768);
   });
+
+  test("the scan flow stacks on a tablet without overflow", async ({ page }) => {
+    await page.goto("/");
+    await noOverflow(page);
+    const steps = page.locator("#scan-flow .scan-flow > li");
+    await expect(steps).toHaveCount(4);
+    const tops = await steps.evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
+    expect(tops[1] ?? 0).toBeGreaterThan(tops[0] ?? 0);
+    expect(tops[2] ?? 0).toBeGreaterThan(tops[1] ?? 0);
+    expect(tops[3] ?? 0).toBeGreaterThan(tops[2] ?? 0);
+    await page.locator("#feature-stack summary").click();
+    await expect(page.getByText("The challenge pass is advisory.")).toBeVisible();
+  });
 });
 
 test.describe("mobile", () => {
@@ -432,6 +485,34 @@ test.describe("mobile", () => {
     await noOverflow(page);
     await expect(page.getByRole("button", { name: "Copy all fixes as agent prompt" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Share link" })).toBeVisible();
+  });
+
+  test("feature cards and the scan flow stay usable on a phone", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("#byok")).toBeVisible();
+    const byokBox = await page.locator("#byok").boundingBox();
+    const howBox = await page.locator("#how").boundingBox();
+    expect((byokBox?.y ?? 0) < (howBox?.y ?? 0)).toBe(true);
+    await page.locator("#feature-byok-paths summary").click();
+    await expect(page.getByText("Path A. One Grok Build API key.")).toBeVisible();
+    await page.locator("#feature-checks summary").click();
+    await expect(page.getByText("shellcheck checks shell scripts.")).toBeVisible();
+    const steps = page.locator("#scan-flow .scan-flow > li");
+    await expect(steps).toHaveCount(4);
+    const boxes = await steps.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        return { top: Math.round(box.top), right: Math.round(box.right), width: Math.round(box.width) };
+      }),
+    );
+    expect(boxes[1]?.top ?? 0).toBeGreaterThan(boxes[0]?.top ?? 0);
+    expect(boxes[2]?.top ?? 0).toBeGreaterThan(boxes[1]?.top ?? 0);
+    expect(boxes[3]?.top ?? 0).toBeGreaterThan(boxes[2]?.top ?? 0);
+    for (const box of boxes) {
+      expect(box.right).toBeLessThanOrEqual(390);
+      expect(box.width).toBeGreaterThan(200);
+    }
+    await noOverflow(page);
   });
 
   test("bring your own key fits the mobile scan form", async ({ page }) => {
