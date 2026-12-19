@@ -147,7 +147,7 @@ rules:
   - id: agentguard.js-ssrf-fetch
     languages: [javascript, typescript]
     severity: WARNING
-    message: fetch() is called with a non-literal URL.
+    message: fetch() is called with a non-literal URL that is not a same-origin path.
     metadata:
       agentguard-top10: "A10:2021 Server-Side Request Forgery"
       agentguard-llm: "LLM06:2025 Excessive Agency"
@@ -156,6 +156,10 @@ rules:
     patterns:
       - pattern: fetch($URL, ...)
       - pattern-not: fetch("...", ...)
+      # A literal "/" followed by a path character stays on the page origin. "//", "/\", "/${...}", and "/" + value can reach another host.
+      - metavariable-regex:
+          metavariable: $URL
+          regex: '^(?!["''`]/[^/\\"''`$])'
 
   - id: agentguard.js-llm-to-shell
     languages: [javascript, typescript]
