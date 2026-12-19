@@ -124,7 +124,10 @@ test("a multi-finding report prints its header, counts, OWASP tags, and findings
   const { text } = await pdfText(pdf);
   assert.ok(text.includes("AgentGuard Report"));
   assert.ok(text.includes("octocat/hello-world"));
-  assert.ok(text.includes("https://github.com/octocat/hello-world"));
+  assert.equal(report.source.kind, "github");
+  if (report.source.kind === "github") {
+    assert.ok(text.split(/\s+/).includes(report.source.url));
+  }
   assert.ok(text.includes("4d1c7e0a9b8f6e5d4c3b2a190817263544536271"));
   assert.ok(text.includes("2026-12-17 09:30 UTC"));
   assert.ok(text.includes("score 31 of 100"));
