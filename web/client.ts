@@ -9,6 +9,8 @@ import {
   type RemediationTarget,
 } from "../src/domain/challenge-copy.ts";
 import {
+  SAMPLE_NOTICE,
+  actionSentence,
   findingFixPrompt,
   incompleteScanners,
   omissionSentence,
@@ -553,25 +555,12 @@ function wireForm(): void {
 }
 
 function actionLine(report: Report): string {
-  const critical = count(report, "critical");
-  const high = count(report, "high");
-  const incomplete = incompleteScanners(engineNotes(report));
-  if (critical + high === 0) {
-    if (report.findings.length === 0 && incomplete.length > 0) {
-      return "This scan did not cover the whole repository, so an empty list is not a clean result.";
-    }
-    return report.findings.length === 0
-      ? "Nothing in this scan needs action."
-      : "No critical or high issues. Review the remaining findings when you have time.";
-  }
-  const parts = [];
-  if (critical > 0) {
-    parts.push(`${String(critical)} critical`);
-  }
-  if (high > 0) {
-    parts.push(`${String(high)} high`);
-  }
-  return `${parts.join(" and ")} need action first.`;
+  return actionSentence({
+    critical: count(report, "critical"),
+    high: count(report, "high"),
+    findings: report.findings.length,
+    incomplete: incompleteScanners(engineNotes(report)).length > 0,
+  });
 }
 
 function renderReport(report: Report, byokNote?: string, challengeNote?: string): void {
@@ -595,7 +584,7 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
   const action = el("section", "action");
   const intro = el("div");
   if (report.source.kind === "fixture" || report.id === SAMPLE_REPORT_ID) {
-    intro.append(el("p", "sample-banner", "This sample uses fake synthetic example data for demonstration. It is not a scan of a real repository."));
+    intro.append(el("p", "sample-banner", SAMPLE_NOTICE));
   }
   intro.append(el("h1", undefined, label));
   intro.append(el("p", undefined, actionLine(report)));
