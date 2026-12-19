@@ -15,14 +15,14 @@ export function redactText(value: string): string {
 }
 
 export function redactPreservingLines(text: string): string {
-  const lines = redactText(text).split(/\r?\n/);
   let insideKey = false;
-  return lines.map((line) => {
+  return text.split(/\r?\n/).map((line) => {
+    const redacted = redactText(line);
     if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(line)) {
       insideKey = true;
     }
     if (!insideKey) {
-      return line;
+      return redacted;
     }
     if (/-----END [A-Z ]*PRIVATE KEY-----/.test(line)) {
       insideKey = false;
