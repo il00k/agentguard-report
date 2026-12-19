@@ -178,10 +178,72 @@ test.describe("desktop", () => {
     await expect(page.getByRole("alert")).toHaveText("");
   });
 
+  test("landing Clear reports a failed session delete", async ({ page }) => {
+    await page.goto("/");
+    await page.route("**/api/session", async (route) => {
+      if (route.request().method() === "DELETE") {
+        await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "failed" }) });
+        return;
+      }
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect(page.getByRole("alert")).toHaveText("The session report could not be deleted.");
+  });
+
   test("the sample link opens the planted report", async ({ page }) => {
     await openSample(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("planted-agent");
     await expect(page.getByRole("button", { name: "Clear", exact: true })).toHaveCount(0);
+  });
+
+  test("report Clear keeps the report when the session delete fails", async ({ page }) => {
+    const report = {
+      id: "octocat--hello-world",
+      source: { kind: "github", url: "https://github.com/octocat/Hello-World", owner: "octocat", repo: "hello-world" },
+      scannedAt: "2026-12-19T00:00:00.000Z",
+      risk: { label: "clean", counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 } },
+      engines: {},
+      findings: [],
+      omittedFindings: 0,
+    };
+    const samplePage = await page.request.get("/report/.sample--planted-agent");
+    expect(samplePage.ok()).toBeTruthy();
+    const reportHtml = await samplePage.text();
+    let allowDelete = false;
+    await page.route("**/api/scans", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(report),
+      });
+    });
+    await page.route("**/report/octocat--hello-world", async (route) => {
+      await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: reportHtml });
+    });
+    await page.route("**/api/reports/octocat--hello-world", async (route) => {
+      if (route.request().method() === "DELETE") {
+        await route.fulfill({
+          status: allowDelete ? 200 : 500,
+          contentType: "application/json",
+          body: JSON.stringify(allowDelete ? { ok: true } : { error: "failed" }),
+        });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(report) });
+    });
+    await page.goto("/");
+    await page.getByLabel("GitHub repository URL").fill("https://github.com/octocat/Hello-World");
+    await page.getByRole("button", { name: "Scan repository" }).click();
+    await expect(page).toHaveURL(/\/report\/octocat--hello-world$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("octocat/hello-world");
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect(page.getByRole("alert")).toHaveText("The session report could not be deleted.");
+    await expect(page).toHaveURL(/\/report\/octocat--hello-world$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("octocat/hello-world");
+    allowDelete = true;
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect(page).toHaveURL("/");
   });
 
   test("filters change the visible finding count", async ({ page, request }) => {

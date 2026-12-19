@@ -229,12 +229,22 @@ function dropSessionState(): void {
 let scanAbort: AbortController | undefined;
 let scanGeneration = 0;
 
-async function deleteCurrentSession(): Promise<void> {
+async function deleteCurrentSession(): Promise<boolean> {
   dropSessionState();
   try {
-    await fetch("/api/session", { method: "DELETE" });
+    const response = await fetch("/api/session", { method: "DELETE" });
+    return response.ok;
   } catch {
-    // The form is already cleared in this browser.
+    return false;
+  }
+}
+
+async function deleteOwnedReport(id: string): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/reports/${encodeURIComponent(id)}`, { method: "DELETE" });
+    return response.ok || response.status === 404;
+  } catch {
+    return false;
   }
 }
 
@@ -286,7 +296,11 @@ function wireScanClear(): void {
     scanAbort = undefined;
     scan.disabled = false;
     input.disabled = false;
-    void deleteCurrentSession();
+    void deleteCurrentSession().then((cleared) => {
+      if (!cleared) {
+        error.textContent = "The session report could not be deleted.";
+      }
+    });
   });
 }
 
@@ -489,10 +503,13 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
     clear.type = "button";
     clear.addEventListener("click", () => {
       void (async () => {
-        try {
-          await fetch(`/api/reports/${encodeURIComponent(report.id)}`, { method: "DELETE" });
-        } catch {
-          // Leave the page even if the delete request fails.
+        const cleared = await deleteOwnedReport(report.id);
+        if (!cleared) {
+          const error = document.querySelector("#report-error");
+          if (error instanceof HTMLElement) {
+            error.textContent = "The session report could not be deleted.";
+          }
+          return;
         }
         root.replaceChildren();
         dropSessionState();
