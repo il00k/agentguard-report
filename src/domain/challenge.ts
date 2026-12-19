@@ -428,6 +428,33 @@ function ranked(findings: Finding[]): Finding[] {
   });
 }
 
+export function selectChallengeFindings(findings: Finding[], maxFindings: number): Finding[] {
+  const order = ranked(findings);
+  if (order.length <= maxFindings) {
+    return order;
+  }
+  const isCode = (finding: Finding) => finding.engines.includes("opengrep");
+  const otherEngines = new Set(order.filter((finding) => !isCode(finding)).flatMap((finding) => finding.engines));
+  const picked = new Set(order.filter(isCode).slice(0, Math.max(0, maxFindings - otherEngines.size)));
+  const covered = new Set([...picked].flatMap((finding) => finding.engines));
+  for (const finding of order) {
+    if (picked.size >= maxFindings) {
+      break;
+    }
+    if (!isCode(finding) && finding.engines.some((engine) => !covered.has(engine))) {
+      picked.add(finding);
+      finding.engines.forEach((engine) => covered.add(engine));
+    }
+  }
+  for (const finding of order) {
+    if (picked.size >= maxFindings) {
+      break;
+    }
+    picked.add(finding);
+  }
+  return order.filter((finding) => picked.has(finding));
+}
+
 type ModelFailure = "rejected" | "rate-limited" | "unavailable" | "capped";
 
 function failureForStatus(status: number): ModelFailure {
@@ -587,7 +614,7 @@ export async function challengeFindings(
   const maxFindings = options.maxFindings ?? CHALLENGE_CAPS.maxFindings;
   const timeoutMs = options.timeoutMs ?? CHALLENGE_CAPS.timeoutMs;
   const maxCalls = options.maxCalls ?? CHALLENGE_CAPS.maxCalls;
-  const selected = ranked(findings).slice(0, maxFindings);
+  const selected = selectChallengeFindings(findings, maxFindings);
   if (selected.length === 0 || maxCalls < 1) {
     return {
       findings: findings.map((finding) => ({

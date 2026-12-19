@@ -13,12 +13,13 @@ import {
   openaiFixBody,
   parseChallengeVerdict,
   payloadHasTools,
+  selectChallengeFindings,
   verdictsFromModel,
 } from "../src/domain/challenge.ts";
 import { byokTimeoutMessage } from "../src/domain/byok.ts";
 import { PATCH_REVIEW_NOTE } from "../src/domain/challenge-copy.ts";
 import { findingFixPrompt, reportFixPrompt } from "../src/domain/fix-prompt.ts";
-import type { Finding } from "../src/domain/model.ts";
+import type { EngineId, Finding, Severity } from "../src/domain/model.ts";
 
 const KEY = "challenge-fixture-key-0001";
 
@@ -41,6 +42,14 @@ function finding(id = "one"): Finding {
     },
     explanation: { source: "fallback", impact: "Impact in src/handler.py at line 4.", fix: "Remove eval." },
   };
+}
+
+function engineFinding(id: string, engines: EngineId[], severity: Severity): Finding {
+  return { ...finding(id), engines, severity };
+}
+
+function batch(prefix: string, count: number, engines: EngineId[], severity: Severity): Finding[] {
+  return Array.from({ length: count }, (_item, index) => engineFinding(`${prefix}${String(index)}`, engines, severity));
 }
 
 function verdictPayload(id: string, verdict = "likely_false_positive"): string {
@@ -201,6 +210,62 @@ test("findings past the challenge cap stay visible with an uncertain verdict", a
   if (outcome.use.mode === "byok") {
     assert.equal(outcome.use.outcome, "capped");
   }
+});
+
+test("a full challenge budget takes Opengrep first and still reaches every other engine", () => {
+  const findings = [
+    ...batch("trivy", 3, ["trivy"], "critical"),
+    ...batch("zizmor", 2, ["zizmor"], "critical"),
+    ...batch("code", 12, ["opengrep"], "high"),
+    ...batch("cfg", 1, ["cfgaudit"], "medium"),
+    ...batch("lint", 1, ["actionlint"], "low"),
+    ...batch("sh", 1, ["shellcheck"], "info"),
+  ];
+  const selected = selectChallengeFindings(findings, 8);
+  assert.equal(selected.length, 8);
+  assert.equal(selected.filter((item) => item.engines.includes("opengrep")).length, 3);
+  for (const engine of ["trivy", "zizmor", "cfgaudit", "actionlint", "shellcheck"] as const) {
+    assert.equal(selected.filter((item) => item.engines.includes(engine)).length, 1, engine);
+  }
+});
+
+test("leftover challenge slots go by severity after Opengrep and one slot per other engine", () => {
+  const findings = [
+    ...batch("trivy", 10, ["trivy"], "critical"),
+    ...batch("code", 2, ["opengrep"], "low"),
+    ...batch("zizmor", 2, ["zizmor"], "medium"),
+    ...batch("lint", 1, ["actionlint"], "info"),
+  ];
+  const selected = selectChallengeFindings(findings, 8).map((item) => item.id).sort();
+  assert.deepEqual(selected, ["code0", "code1", "lint0", "trivy0", "trivy1", "trivy2", "trivy3", "zizmor0"]);
+});
+
+test("a merged finding that includes Opengrep is code-level, and an under-cap list is sent whole", () => {
+  const merged = engineFinding("merged", ["opengrep", "trivy"], "low");
+  const findings = [...batch("trivy", 9, ["trivy"], "critical"), merged];
+  const selected = selectChallengeFindings(findings, 3).map((item) => item.id);
+  assert.equal(selected.includes("merged"), true);
+  assert.equal(selected.length, 3);
+  const small = [engineFinding("a", ["shellcheck"], "info"), engineFinding("b", ["trivy"], "critical")];
+  assert.deepEqual(selectChallengeFindings(small, 8).map((item) => item.id).sort(), ["a", "b"]);
+});
+
+test("the challenge request carries the prioritized findings and caps the rest", async () => {
+  const findings = [
+    ...batch("trivy", 9, ["trivy"], "critical"),
+    ...batch("code", 2, ["opengrep"], "medium"),
+    ...batch("zizmor", 1, ["zizmor"], "low"),
+  ];
+  let sentIds: string[] = [];
+  const outcome = await challengeFindings(findings, async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { messages: { role: string; content: string }[] };
+    const user = JSON.parse(body.messages.find((message) => message.role === "user")?.content ?? "{}") as { findings: { id: string }[] };
+    sentIds = user.findings.map((item) => item.id);
+    return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
+  }, { apiKey: KEY, maxFindings: 4 });
+  assert.deepEqual([...sentIds].sort(), ["code0", "code1", "trivy0", "zizmor0"]);
+  const capped = outcome.findings.filter((item) => item.challenge?.rationale.includes("challenge cap"));
+  assert.equal(capped.length, findings.length - 4);
 });
 
 test("a challenge timeout message can name the extended run limit", () => {
