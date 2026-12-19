@@ -61,7 +61,8 @@ button, input, select { font: inherit; }
   font-weight: 650;
   letter-spacing: -0.02em;
 }
-.nav { display: flex; gap: 18px; align-items: center; }
+.nav { display: flex; gap: 18px; align-items: center; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
+.nav a { overflow-wrap: anywhere; }
 .nav a {
   color: var(--muted);
   text-decoration: none;
@@ -521,6 +522,8 @@ details.meta { margin-top: 12px; }
 details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 @media (max-width: 720px) {
   .frame { padding-inline: 20px; }
+  .bar { flex-wrap: wrap; padding-block: 10px; }
+  .nav { gap: 12px; }
   .url-row { display: grid; padding: 8px; }
   .url-row button { width: 100%; }
   .action-tools .quiet { width: 100%; }
