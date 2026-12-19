@@ -160,7 +160,7 @@ AgentGuard Report runs that same cfgaudit binary as one engine. The other engine
 
 ## Rules
 
-`rules/agentguard.yml` is a starter pack written for this repository and covered by the MIT license. It is not `semgrep-rules` and it is not `opengrep-rules`. The pack looks for remote install scripts, `eval` and `exec`, shell injection, server-side request sinks, prompt-injection text in agent instruction files, and model output passed to a shell or `Function`. `agentguard.js-ssrf-fetch` ignores a `fetch` URL whose literal prefix is a single `/` path on the same origin, including `` `/api/${encodeURIComponent(id)}` `` and `'/api/' + id`. It still flags a dynamic URL, an interpolated `https://` URL, and a protocol-relative `//` URL.
+`rules/agentguard.yml` is a starter pack written for this repository and covered by the MIT license. It is not `semgrep-rules` and it is not `opengrep-rules`. The pack looks for remote install scripts, `eval` and `exec`, shell injection, server-side request sinks, prompt-injection text in agent instruction files, and model output passed to a shell or `Function`.
 
 `agentguard.js-ssrf-fetch` skips a `fetch` whose URL starts with a literal same-origin path, such as `` fetch(`/api/reports/${encodeURIComponent(id)}`) `` or `fetch('/api/' + id)`. A URL that starts with `//`, `/\`, `` `/${...}` ``, or `'/' + value` can reach another host, so the rule still flags it.
 
