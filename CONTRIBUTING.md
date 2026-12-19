@@ -31,7 +31,7 @@ The script checks SHA-256 digests for cfgaudit 1.24.0, zizmor 1.33.1, actionlint
 
 Mend Renovate opens the dependency pull requests. Read [SECURITY.md](SECURITY.md#dependency-updates) for the 5-day `minimumReleaseAge` cooldown, the Dependency Dashboard, and the grouping rules.
 
-Review a grouped non-major pull request as one change. Review each major update on its own pull request. Keep every GitHub Actions `uses:` value on a full commit SHA.
+Review a grouped non-major pull request as one change. Review each major update on its own pull request. Keep every GitHub Actions `uses:` value on a full commit SHA, and keep the version comment beside that SHA.
 
 ## Add a scanner
 

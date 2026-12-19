@@ -14,7 +14,7 @@ Renovate waits 5 days after a release before it proposes that version. The wait 
 
 Non-major updates are grouped. Production `dependencies`, development `devDependencies`, GitHub Actions, and the `Dockerfile` and `Dockerfile.local` base images each get one grouped pull request. Major updates stay ungrouped so a breaking change is reviewed on its own.
 
-GitHub Actions stay pinned to full commit SHAs. `helpers:pinGitHubActionDigests` keeps that pin when Renovate updates an action, so `zizmor` still accepts the workflow.
+GitHub Actions stay pinned to full commit SHAs. Each pin carries a version comment, such as `# v4.4.0`, so Renovate can tell which release the SHA belongs to. `helpers:pinGitHubActionDigests` keeps that pin when Renovate updates an action, so `zizmor` still accepts the workflow.
 
 ## What the server accepts
 
