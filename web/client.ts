@@ -616,8 +616,10 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
   json.href = `/api/reports/${report.id}/export.json`;
   const sarif = el("a", "text-button", "SARIF");
   sarif.href = `/api/reports/${report.id}/export.sarif`;
+  const pdf = el("a", "text-button", "Download PDF");
+  pdf.href = `/api/reports/${report.id}/export.pdf`;
   const secondary = el("div", "secondary-tools");
-  secondary.append(share, json, sarif);
+  secondary.append(share, json, sarif, pdf);
   const sample = report.source.kind === "fixture" || report.id === SAMPLE_REPORT_ID;
   if (!sample) {
     const clear = el("button", "quiet", "Clear");
