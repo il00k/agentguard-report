@@ -8,28 +8,33 @@ import { packageRoot } from "./paths.ts";
 import { materializePlantedFixture } from "./scan/fixture.ts";
 import { scanDirectory } from "./scan/pipeline.ts";
 import { refreshTrivyDb } from "./scan/trivy-db.ts";
-import { isReportId } from "./domain/model.ts";
 import { stopTrackedChildren } from "./process/run-isolated.ts";
-import { sampleNeedsRescan } from "./scan/sample.ts";
-import { openStore } from "./store/reports.ts";
+import { openStore, type ReportStore } from "./store/reports.ts";
 
 const root = packageRoot();
 const dataDir = process.env.AGENTGUARD_DATA ?? path.join(root, "data");
 const trivyCacheDir = process.env.TRIVY_CACHE_DIR ?? path.join(dataDir, "trivy-cache");
 const port = Number(process.env.PORT ?? "8080");
 const host = process.env.HOST ?? "0.0.0.0";
+const demoEnabled = process.env.AGENTGUARD_ENABLE_DEMO === "1";
 
-async function seedSample(store: ReturnType<typeof openStore>): Promise<void> {
-  const id = ".sample--planted-agent";
-  if (!isReportId(id)) {
-    return;
+let store: ReportStore | undefined;
+
+async function unlinkLegacyReports(dir: string): Promise<void> {
+  for (const name of ["reports.db", "reports.db-wal", "reports.db-shm"]) {
+    try {
+      await fs.unlink(path.join(dir, name));
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      if (code !== "ENOENT") {
+        log("legacy-db-unlink", { name, state: "failed" });
+      }
+    }
   }
-  const existing = store.get(id);
-  const forced = process.env.AGENTGUARD_RESCAN_SAMPLES === "1";
-  if (existing && !forced && !sampleNeedsRescan(existing)) {
-    return;
-  }
-  const planted = await materializePlantedFixture(root);
+}
+
+async function seedSample(target: ReportStore): Promise<void> {
+  const planted = await materializePlantedFixture();
   try {
     const report = await scanDirectory({
       repoDir: planted.dir,
@@ -38,7 +43,7 @@ async function seedSample(store: ReturnType<typeof openStore>): Promise<void> {
       rulesDir: path.join(root, "rules"),
       trivyCacheDir,
     });
-    store.save(report);
+    target.saveSample(report);
     log("sample", { id: report.id, findings: report.findings.length });
   } finally {
     await planted.cleanup();
@@ -47,16 +52,20 @@ async function seedSample(store: ReturnType<typeof openStore>): Promise<void> {
 
 async function main(): Promise<void> {
   await fs.mkdir(dataDir, { recursive: true });
+  await unlinkLegacyReports(dataDir);
   await initSentry();
   await refreshTrivyDb(trivyCacheDir);
-  const store = openStore(path.join(dataDir, "reports.db"));
-  await seedSample(store);
+  store = openStore();
+  if (demoEnabled) {
+    await seedSample(store);
+  }
   const server = createApp({
     store,
     rulesDir: path.join(root, "rules"),
     trivyCacheDir,
     webDir: path.join(root, "web"),
     trustRailwayProxy: trustsRailwayProxy(),
+    demoEnabled,
   });
   server.listen(port, host, () => {
     log("listen", { host, port });
@@ -64,6 +73,7 @@ async function main(): Promise<void> {
 }
 
 function shutdown(code: number): void {
+  store?.close();
   stopTrackedChildren();
   process.exit(code);
 }

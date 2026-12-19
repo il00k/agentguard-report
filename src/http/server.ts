@@ -67,7 +67,11 @@ export type AppDeps = {
   onServerError?: (error: unknown) => void;
   fetchImpl?: typeof fetch;
   trustRailwayProxy?: boolean;
+  demoEnabled?: boolean;
 };
+
+export const SESSION_COOKIE = "agentguard_session";
+export const SAMPLE_REPORT_ID = ".sample--planted-agent";
 
 const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy":
@@ -151,13 +155,93 @@ function send(
   body: string,
   type: string,
   pathname: string,
+  extra: Record<string, string> = {},
 ): void {
-  res.writeHead(status, { "content-type": type, ...headersFor(pathname) });
+  res.writeHead(status, { "content-type": type, ...headersFor(pathname), ...extra });
   res.end(body);
 }
 
-function sendJson(res: http.ServerResponse, status: number, value: unknown, pathname: string): void {
-  send(res, status, JSON.stringify(value), "application/json; charset=utf-8", pathname);
+function sendJson(
+  res: http.ServerResponse,
+  status: number,
+  value: unknown,
+  pathname: string,
+  extra: Record<string, string> = {},
+): void {
+  send(res, status, JSON.stringify(value), "application/json; charset=utf-8", pathname, extra);
+}
+
+function headerValue(req: http.IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name];
+  return typeof value === "string" ? value : undefined;
+}
+
+function readCookie(req: http.IncomingMessage, name: string): string | undefined {
+  const header = headerValue(req, "cookie");
+  if (header === undefined) {
+    return undefined;
+  }
+  for (const part of header.split(";")) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) {
+      continue;
+    }
+    if (trimmed.slice(0, eq) === name) {
+      return trimmed.slice(eq + 1);
+    }
+  }
+  return undefined;
+}
+
+function sessionToken(req: http.IncomingMessage): string | undefined {
+  return readCookie(req, SESSION_COOKIE);
+}
+
+function cookieSecure(req: http.IncomingMessage, deps: AppDeps): boolean {
+  if (deps.trustRailwayProxy ?? trustsRailwayProxy()) {
+    return true;
+  }
+  const forwarded = headerValue(req, "x-forwarded-proto");
+  if (forwarded !== undefined && forwarded.split(",")[0]?.trim().toLowerCase() === "https") {
+    return true;
+  }
+  const socket = req.socket as { encrypted?: boolean };
+  return socket.encrypted === true;
+}
+
+function sessionCookie(tokenHex: string, secure: boolean, clear = false): string {
+  const parts = [
+    `${SESSION_COOKIE}=${clear ? "" : tokenHex}`,
+    "HttpOnly",
+    "SameSite=Strict",
+    "Path=/",
+  ];
+  if (secure) {
+    parts.push("Secure");
+  }
+  if (clear) {
+    parts.push("Max-Age=0");
+  }
+  return parts.join("; ");
+}
+
+function demoEnabled(deps: AppDeps): boolean {
+  return deps.demoEnabled ?? process.env.AGENTGUARD_ENABLE_DEMO === "1";
+}
+
+function isSampleId(id: string): boolean {
+  return id === SAMPLE_REPORT_ID;
+}
+
+function reportForRequest(deps: AppDeps, req: http.IncomingMessage, id: ReportId): Report | undefined {
+  if (demoEnabled(deps) && isSampleId(id)) {
+    const sample = deps.store.readSample(id);
+    if (sample) {
+      return sample;
+    }
+  }
+  return deps.store.readSession(sessionToken(req), id);
 }
 
 function sendFile(res: http.ServerResponse, filePath: string, type: string, pathname: string): void {
@@ -312,11 +396,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     for (const id of ENGINE_IDS) {
       engines[id] = resolveBinary(id) !== undefined;
     }
-    sendJson(res, 200, { ok: true, engines }, pathname);
+    sendJson(res, 200, { ok: true, engines, demoEnabled: demoEnabled(deps) }, pathname);
     return;
   }
   if (method === "GET" && pathname === "/api/reports") {
-    sendJson(res, 200, deps.store.list(), pathname);
+    sendJson(res, 404, { error: "Report not found." }, pathname);
     return;
   }
   const exportMatch = /^\/api\/reports\/([^/]+)\/export\.(json|sarif)$/.exec(pathname);
@@ -327,7 +411,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       sendJson(res, 404, { error: "Report not found." }, pathname);
       return;
     }
-    const report = deps.store.get(id);
+    const report = reportForRequest(deps, req, id);
     if (!report) {
       sendJson(res, 404, { error: "Report not found." }, pathname);
       return;
@@ -340,13 +424,23 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     return;
   }
   const reportMatch = /^\/api\/reports\/([^/]+)$/.exec(pathname);
-  if (method === "GET" && reportMatch) {
+  if ((method === "GET" || method === "DELETE") && reportMatch) {
     const id = decodeURIComponent(reportMatch[1] ?? "");
     if (!isReportId(id)) {
       sendJson(res, 404, { error: "Report not found." }, pathname);
       return;
     }
-    const report = deps.store.get(id);
+    if (method === "DELETE") {
+      if (isSampleId(id) || !deps.store.deleteSession(sessionToken(req), id)) {
+        sendJson(res, 404, { error: "Report not found." }, pathname);
+        return;
+      }
+      sendJson(res, 200, { ok: true }, pathname, {
+        "set-cookie": sessionCookie("", cookieSecure(req, deps), true),
+      });
+      return;
+    }
+    const report = reportForRequest(deps, req, id);
     if (!report) {
       sendJson(res, 404, { error: "Report not found." }, pathname);
       return;
@@ -440,8 +534,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         sendJson(res, 500, { error: "The scan failed before a report could be saved." }, pathname);
         return;
       }
-      deps.store.save(clean);
-      send(res, 200, encoded, "application/json; charset=utf-8", pathname);
+      const previous = sessionToken(req);
+      if (previous !== undefined) {
+        deps.store.forgetSession(previous);
+      }
+      const saved = deps.store.saveSession(clean);
+      send(res, 200, encoded, "application/json; charset=utf-8", pathname, {
+        "set-cookie": sessionCookie(saved.tokenHex, cookieSecure(req, deps)),
+      });
     } catch (error) {
       const cleaned = scrubError(error, lease?.read());
       if (cleaned instanceof ByokRunCanceled) {
@@ -480,6 +580,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
   }
   const pageMatch = /^\/report\/([^/]+)$/.exec(pathname);
   if (method === "GET" && pageMatch) {
+    const id = decodeURIComponent(pageMatch[1] ?? "");
+    if (!isReportId(id) || !reportForRequest(deps, req, id)) {
+      send(res, 404, "Not found", "text/plain; charset=utf-8", pathname);
+      return;
+    }
     sendFile(res, path.join(deps.webDir, "report.html"), "text/html; charset=utf-8", pathname);
     return;
   }

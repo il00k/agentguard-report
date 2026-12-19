@@ -11,7 +11,7 @@ export default defineConfig({
     permissions: ["clipboard-read", "clipboard-write"],
   },
   webServer: {
-    command: `PORT=${String(port)} AGENTGUARD_DISABLE_GROK=1 AGENTGUARD_DATA=data/e2e TRIVY_CACHE_DIR=data/trivy-cache pnpm start`,
+    command: `PORT=${String(port)} AGENTGUARD_DISABLE_GROK=1 AGENTGUARD_ENABLE_DEMO=1 AGENTGUARD_DATA=data/e2e TRIVY_CACHE_DIR=data/trivy-cache pnpm start`,
     url: `http://127.0.0.1:${port}/`,
     reuseExistingServer: !process.env.CI,
     timeout: 300_000,

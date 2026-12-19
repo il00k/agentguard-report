@@ -145,7 +145,7 @@ test("a canary key is absent from disk, logs, responses, and HTML after success,
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-canary-"));
   const dataDir = path.join(dir, "data");
   fs.mkdirSync(dataDir);
-  const store = openStore(path.join(dataDir, "reports.db"));
+  const store = openStore();
   const logs: string[] = [];
   const original = process.stderr.write;
   process.stderr.write = ((chunk: string | Uint8Array) => {
@@ -269,23 +269,28 @@ test("a canary key is absent from disk, logs, responses, and HTML after success,
     const landingHtml = await landing.text();
     responses.push(landingHtml, JSON.stringify([...landing.headers.entries()]));
     if (typeof successBody.id === "string") {
-      const reportPage = await fetch(`http://127.0.0.1:${String(port)}/report/${successBody.id}`);
+      const cookies = typeof success.headers.getSetCookie === "function" ? success.headers.getSetCookie() : [];
+      const cookie = cookies.find((item) => item.startsWith("agentguard_session="))?.split(";")[0];
+      assert.ok(cookie);
+      const reportPage = await fetch(`http://127.0.0.1:${String(port)}/report/${successBody.id}`, {
+        headers: { cookie },
+      });
       responses.push(await reportPage.text());
-      const stored = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${successBody.id}`);
+      const stored = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${successBody.id}`, {
+        headers: { cookie },
+      });
+      assert.equal(stored.status, 200);
       responses.push(await stored.text(), JSON.stringify([...stored.headers.entries()]));
     }
     const clientJs = await fetch(`http://127.0.0.1:${String(port)}/assets/client.js`);
     responses.push(await clientJs.text());
 
     store.close();
-    const dbFiles = [
-      path.join(dataDir, "reports.db"),
-      path.join(dataDir, "reports.db-wal"),
-      path.join(dataDir, "reports.db-shm"),
-      path.join(dataDir, "reports.db-journal"),
-    ];
+    assert.equal(fs.existsSync(path.join(dataDir, "reports.db")), false);
+    assert.equal(fs.existsSync(path.join(dataDir, "reports.db-wal")), false);
+    assert.equal(fs.existsSync(path.join(dataDir, "reports.db-shm")), false);
     const leftoverTemps = agentguardTemps().filter((item) => !tempsBefore.has(item) && item !== dir);
-    const diskHits = filesContaining([dataDir, dir, ...dbFiles, ...leftoverTemps, path.join(ROOT, "web")], CANARY);
+    const diskHits = filesContaining([dataDir, dir, ...leftoverTemps, path.join(ROOT, "web")], CANARY);
     const logText = logs.join("");
     const responseText = responses.join("\n");
 

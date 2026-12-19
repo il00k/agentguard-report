@@ -72,6 +72,8 @@ async function copyText(button: HTMLButtonElement, value: string, idle: string):
 }
 
 const BYOK_NOTE_KEY = "agentguard-grok-note";
+const REPORT_ID_KEY = "agentguard-report-id";
+const SAMPLE_REPORT_ID = ".sample--planted-agent";
 
 function rememberByokNote(note: string | undefined, secret: string | undefined): void {
   if (note === undefined || !isByokNote(note)) {
@@ -87,6 +89,52 @@ function takeByokNote(): string | undefined {
   const note = sessionStorage.getItem(BYOK_NOTE_KEY);
   sessionStorage.removeItem(BYOK_NOTE_KEY);
   return note !== null && isByokNote(note) ? note : undefined;
+}
+
+async function revealSampleLinks(): Promise<void> {
+  try {
+    const response = await fetch("/api/health");
+    const body: unknown = await response.json();
+    if (!isRecord(body) || body.demoEnabled !== true) {
+      return;
+    }
+    const links = document.querySelectorAll("[data-sample-link]");
+    for (let index = 0; index < links.length; index += 1) {
+      const node = links.item(index);
+      if (node instanceof HTMLElement) {
+        node.hidden = false;
+      }
+    }
+  } catch {
+    // Sample links stay hidden when health is unavailable.
+  }
+}
+
+function rememberedReportId(): string | undefined {
+  const value = sessionStorage.getItem(REPORT_ID_KEY);
+  return value !== null && value.length > 0 ? value : undefined;
+}
+
+function rememberReportId(id: string): void {
+  sessionStorage.setItem(REPORT_ID_KEY, id);
+}
+
+function dropSessionState(): void {
+  sessionStorage.removeItem(REPORT_ID_KEY);
+  sessionStorage.removeItem(BYOK_NOTE_KEY);
+}
+
+async function deleteRememberedReport(): Promise<void> {
+  const id = rememberedReportId();
+  dropSessionState();
+  if (id === undefined || id === SAMPLE_REPORT_ID) {
+    return;
+  }
+  try {
+    await fetch(`/api/reports/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch {
+    // The form is already cleared in this browser.
+  }
 }
 
 function wireByok(): void {
@@ -111,6 +159,35 @@ function wireByok(): void {
       field.focus();
     });
   }
+}
+
+function wireScanClear(): void {
+  const button = document.querySelector("#scan-clear");
+  const input = document.querySelector("#repo-url");
+  const status = document.querySelector("#scan-status");
+  const error = document.querySelector("#scan-error");
+  if (
+    !(button instanceof HTMLButtonElement) ||
+    !(input instanceof HTMLInputElement) ||
+    !(status instanceof HTMLElement) ||
+    !(error instanceof HTMLElement)
+  ) {
+    return;
+  }
+  button.addEventListener("click", () => {
+    input.value = "";
+    const field = document.querySelector("#xai-key");
+    if (field instanceof HTMLInputElement) {
+      field.value = "";
+    }
+    const confirm = document.querySelector("#byok-confirm");
+    if (confirm instanceof HTMLInputElement) {
+      confirm.checked = false;
+    }
+    status.textContent = "";
+    error.textContent = "";
+    void deleteRememberedReport();
+  });
 }
 
 function wireForm(): void {
@@ -173,6 +250,7 @@ function wireForm(): void {
           throw new Error("The scan did not return a report.");
         }
         rememberByokNote(note, secret);
+        rememberReportId(body.id);
         window.location.assign(`/report/${body.id}`);
       } catch (reason: unknown) {
         let message = reason instanceof Error ? reason.message : "The scan did not finish.";
@@ -257,6 +335,25 @@ function renderReport(report: Report, byokNote?: string): void {
   sarif.href = `/api/reports/${report.id}/export.sarif`;
   const secondary = el("div", "secondary-tools");
   secondary.append(share, json, sarif);
+  const sample = report.source.kind === "fixture" || report.id === SAMPLE_REPORT_ID;
+  if (!sample) {
+    const clear = el("button", "quiet", "Clear");
+    clear.type = "button";
+    clear.addEventListener("click", () => {
+      void (async () => {
+        try {
+          await fetch(`/api/reports/${encodeURIComponent(report.id)}`, { method: "DELETE" });
+        } catch {
+          // Leave the page even if the delete request fails.
+        }
+        root.replaceChildren();
+        dropSessionState();
+        window.location.replace("/");
+      })();
+    });
+    secondary.append(clear);
+    intro.append(el("p", "status", "This report URL works only in the browser session that owns it."));
+  }
   tools.append(copyAll, secondary);
   action.append(intro, tools);
   root.append(action);
@@ -477,9 +574,11 @@ async function loadReport(): Promise<void> {
   }
 }
 
+void revealSampleLinks();
 if (window.location.pathname === "/") {
   wireByok();
   wireForm();
+  wireScanClear();
 } else if (window.location.pathname.startsWith("/report/")) {
   void loadReport();
 }

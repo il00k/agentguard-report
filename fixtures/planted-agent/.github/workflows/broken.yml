@@ -1,8 +1,0 @@
-name: broken
-on: push
-jobs:
-  test:
-    runs-on: ubuntu-latst
-    steps:
-      - name: hello
-        run: echo ok

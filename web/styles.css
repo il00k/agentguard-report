@@ -68,6 +68,7 @@ button, input, select { font: inherit; }
   font-size: 14px;
 }
 .nav a:hover { color: var(--ink); }
+.nav a[hidden], .sample-cta[hidden], [data-sample-link][hidden] { display: none; }
 main.frame { padding-top: 40px; padding-bottom: 64px; }
 h1 {
   margin: 0 0 12px;
@@ -342,6 +343,7 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .frame { padding-inline: 20px; }
   .url-row { display: grid; padding: 8px; }
   .url-row button { width: 100%; }
+  .action-tools .quiet { width: 100%; }
   .byok-row { display: grid; }
   .byok-row button { width: 100%; }
   .check-grid { grid-template-columns: 1fr; }

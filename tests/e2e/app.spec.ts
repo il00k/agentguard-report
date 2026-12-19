@@ -161,16 +161,21 @@ test.describe("desktop", () => {
     await expect(page.getByText("Paste a public GitHub URL.")).toBeVisible();
     await expect(page.getByLabel("GitHub repository URL")).toBeVisible();
     await expect(page.getByRole("button", { name: "Scan repository" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Clear", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "What a scan checks" })).toBeVisible();
     await page.getByLabel("GitHub repository URL").fill("https://example.com/owner/repo");
     await page.getByRole("button", { name: "Scan repository" }).click();
     await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
     await expect(page).toHaveURL("/");
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect(page.getByLabel("GitHub repository URL")).toHaveValue("");
+    await expect(page.getByRole("alert")).toHaveText("");
   });
 
   test("the sample link opens the planted report", async ({ page }) => {
     await openSample(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("planted-agent");
+    await expect(page.getByRole("button", { name: "Clear", exact: true })).toHaveCount(0);
   });
 
   test("filters change the visible finding count", async ({ page, request }) => {

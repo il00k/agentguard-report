@@ -1,6 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import crypto from "node:crypto";
 import { isRecord, readString } from "../boundary/json.ts";
 import {
   ENGINE_IDS,
@@ -19,10 +17,25 @@ import {
   type Severity,
 } from "../domain/model.ts";
 
+export const SESSION_IDLE_MS = 30 * 60 * 1000;
+const TOKEN_BYTES = 32;
+const TOKEN_HEX = /^[0-9a-f]{64}$/;
+const SWEEP_MS = 60_000;
+const DUMMY_TOKEN = Buffer.alloc(TOKEN_BYTES);
+
+type SessionRecord = {
+  token: Buffer;
+  report: Report;
+  lastAccessMs: number;
+};
+
 export type ReportStore = {
-  save: (report: Report) => void;
-  get: (id: ReportId) => Report | undefined;
-  list: () => ReportSummary[];
+  saveSession: (report: Report) => { tokenHex: string };
+  readSession: (tokenHex: string | undefined, id: ReportId) => Report | undefined;
+  deleteSession: (tokenHex: string | undefined, id: ReportId) => boolean;
+  forgetSession: (tokenHex: string | undefined) => void;
+  saveSample: (report: Report) => void;
+  readSample: (id: ReportId) => Report | undefined;
   close: () => void;
 };
 
@@ -217,60 +230,102 @@ export function summarize(report: Report): ReportSummary {
   };
 }
 
-export function openStore(dbPath: string): ReportStore {
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS reports (
-      id TEXT PRIMARY KEY,
-      sample INTEGER NOT NULL,
-      updated_at TEXT NOT NULL,
-      payload TEXT NOT NULL
-    )
-  `);
-  const saveStatement = db.prepare(
-    "INSERT INTO reports (id, sample, updated_at, payload) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET sample = excluded.sample, updated_at = excluded.updated_at, payload = excluded.payload",
-  );
-  const getStatement = db.prepare("SELECT payload FROM reports WHERE id = ?");
-  const listStatement = db.prepare("SELECT payload FROM reports ORDER BY sample DESC, updated_at DESC");
+
+function tokenBuffer(tokenHex: string | undefined): Buffer | undefined {
+  if (tokenHex === undefined) {
+    return undefined;
+  }
+  const normalized = tokenHex.trim().toLowerCase();
+  if (!TOKEN_HEX.test(normalized)) {
+    return undefined;
+  }
+  const token = Buffer.from(normalized, "hex");
+  return token.length === TOKEN_BYTES ? token : undefined;
+}
+
+function tokensEqual(left: Buffer, right: Buffer): boolean {
+  if (left.length !== TOKEN_BYTES || right.length !== TOKEN_BYTES) {
+    return false;
+  }
+  return crypto.timingSafeEqual(left, right);
+}
+
+export function openStore(now: () => number = Date.now): ReportStore {
+  const sessions = new Map<string, SessionRecord>();
+  let sample: Report | undefined;
+
+  const expired = (record: SessionRecord, at: number): boolean => at - record.lastAccessMs > SESSION_IDLE_MS;
+
+  const sweep = (): void => {
+    const at = now();
+    for (const [key, record] of sessions) {
+      if (expired(record, at)) {
+        sessions.delete(key);
+      }
+    }
+  };
+
+  const timer = setInterval(sweep, SWEEP_MS);
+  timer.unref();
+
+  const live = (tokenHex: string | undefined): SessionRecord | undefined => {
+    const provided = tokenBuffer(tokenHex);
+    if (provided === undefined) {
+      return undefined;
+    }
+    sweep();
+    const key = provided.toString("hex");
+    const record = sessions.get(key);
+    const expected = record?.token ?? DUMMY_TOKEN;
+    const matched = tokensEqual(expected, provided);
+    if (!record || !matched || expired(record, now())) {
+      if (record && expired(record, now())) {
+        sessions.delete(key);
+      }
+      return undefined;
+    }
+    return record;
+  };
+
   return {
-    save(report) {
-      const sample = report.source.kind === "fixture" ? 1 : 0;
-      saveStatement.run(report.id, sample, report.scannedAt, JSON.stringify(report));
+    saveSession(report) {
+      const token = crypto.randomBytes(TOKEN_BYTES);
+      const tokenHex = token.toString("hex");
+      sessions.set(tokenHex, { token, report, lastAccessMs: now() });
+      return { tokenHex };
     },
-    get(id) {
-      const row = getStatement.get(id);
-      if (!isRecord(row) || typeof row.payload !== "string") {
+    readSession(tokenHex, id) {
+      const record = live(tokenHex);
+      if (!record || record.report.id !== id) {
         return undefined;
       }
-      try {
-        const payload: unknown = JSON.parse(row.payload);
-        return parseReport(payload);
-      } catch {
-        return undefined;
+      record.lastAccessMs = now();
+      return record.report;
+    },
+    deleteSession(tokenHex, id) {
+      const record = live(tokenHex);
+      if (!record || record.report.id !== id) {
+        return false;
+      }
+      sessions.delete(record.token.toString("hex"));
+      return true;
+    },
+    forgetSession(tokenHex) {
+      const record = live(tokenHex);
+      if (record) {
+        sessions.delete(record.token.toString("hex"));
       }
     },
-    list() {
-      const rows = listStatement.all();
-      const summaries: ReportSummary[] = [];
-      for (const row of rows) {
-        if (!isRecord(row) || typeof row.payload !== "string") {
-          continue;
-        }
-        try {
-          const payload: unknown = JSON.parse(row.payload);
-          const report = parseReport(payload);
-          if (report) {
-            summaries.push(summarize(report));
-          }
-        } catch {
-          continue;
-        }
-      }
-      return summaries;
+    saveSample(report) {
+      sample = report;
+    },
+    readSample(id) {
+      return sample !== undefined && sample.id === id ? sample : undefined;
     },
     close() {
-      db.close();
+      clearInterval(timer);
+      sessions.clear();
+      sample = undefined;
     },
   };
 }
