@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isRecord } from "../boundary/json.ts";
+import { trackChild, untrackChild } from "../process/run-isolated.ts";
 import { grokCliEnabled, selfHosted } from "./deployment.ts";
 
 export const GROK_CLI_MAX_OUTPUT_BYTES = 512 * 1024;
@@ -259,6 +260,9 @@ async function defaultSpawn(request: GrokCliSpawn): Promise<{
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    if (child.pid !== undefined) {
+      trackChild(child.pid);
+    }
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -320,9 +324,15 @@ async function defaultSpawn(request: GrokCliSpawn): Promise<{
       stderr = take(stderr, chunk);
     });
     child.on("error", () => {
+      if (child.pid !== undefined) {
+        untrackChild(child.pid);
+      }
       finish({ ok: false, stdout, stderr });
     });
     child.on("close", (code) => {
+      if (child.pid !== undefined) {
+        untrackChild(child.pid);
+      }
       if (overflow) {
         finish({ ok: false, stdout, stderr });
         return;

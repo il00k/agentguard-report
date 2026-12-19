@@ -87,6 +87,14 @@ export function assertOutsideRepo(command: string, repoDir: string | undefined):
 
 const tracked = new Set<number>();
 
+export function trackChild(pid: number): void {
+  tracked.add(pid);
+}
+
+export function untrackChild(pid: number): void {
+  tracked.delete(pid);
+}
+
 export function stopTrackedChildren(): void {
   for (const pid of tracked) {
     try {
@@ -141,7 +149,7 @@ export function runIsolated(request: IsolatedRequest, repoDir?: string): Promise
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (child.pid !== undefined) {
-      tracked.add(child.pid);
+      trackChild(child.pid);
     }
     let stdout = "";
     let stderr = "";
@@ -229,7 +237,7 @@ export function runIsolated(request: IsolatedRequest, repoDir?: string): Promise
     });
     child.on("close", (code) => {
       if (child.pid !== undefined) {
-        tracked.delete(child.pid);
+        untrackChild(child.pid);
       }
       if (overflow) {
         finish({

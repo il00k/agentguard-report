@@ -17,6 +17,7 @@ import {
 } from "../src/domain/grok-cli.ts";
 import type { Finding } from "../src/domain/model.ts";
 import type { ExplainInput } from "../src/domain/explain.ts";
+import { stopTrackedChildren } from "../src/process/run-isolated.ts";
 
 const LOCAL_ENV = {
   AGENTGUARD_SELF_HOSTED: "1",
@@ -186,6 +187,27 @@ test("a hung grok child is killed at the timeout", async () => {
     assert.equal(completed.reason, "timeout");
   }
   assert.ok(Date.now() - started < 3_000);
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("shutdown kills a detached grok child", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-grok-stop-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-grok-stop-home-"));
+  fs.mkdirSync(path.join(home, ".grok"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".grok", "auth.json"), "present\n");
+  writeFakeGrok(root, "#!/bin/sh\nsleep 30\n");
+  const client = createGrokCli({
+    ...LOCAL_ENV,
+    HOME: home,
+    PATH: `${root}:/usr/bin:/bin`,
+    AGENTGUARD_GROK_CLI_BIN: path.join(root, "grok"),
+  });
+  const pending = client.complete("hang", 30_000);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  stopTrackedChildren();
+  const completed = await pending;
+  assert.equal(completed.ok, false);
   fs.rmSync(root, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true });
 });
