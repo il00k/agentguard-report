@@ -2,6 +2,8 @@
 
 Before you clone, fork, or open an untrusted GitHub repo in Claude Code, Cursor, or Codex—paste its URL to statically audit the full repo-open, CI, and code attack surface (agent configs & skills, GitHub Actions workflows, shell scripts, dependencies/IaC/secrets, and code) in one Grok-explained report.
 
+**Live demo:** [agentguard-report-production.up.railway.app](https://agentguard-report-production.up.railway.app). Paste a public GitHub URL, or open the sample report built from fake example data.
+
 The report lives only in the browser session that ran the scan. `/report/<owner>--<repo>` works in that session. **Clear** deletes the session report. A copied URL does not open the report in another browser.
 
 ## Screenshots
@@ -56,7 +58,7 @@ Use a throwaway key: create a dedicated xAI key for the scan, give it a short ex
 
 ## Challenge pass and remediation roles
 
-After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against evidence from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. On the hosted service the pass runs only when a challenge API key is sent. GPT-6.2 Sol is the default challenge model, over the OpenAI-compatible API. Gemini 4 is the fallback. Local Docker with Grok CLI auth can run the same advisory pass with no challenge key.
+After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against evidence from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. On the hosted service, the visitor's Grok Build / xAI key also runs the challenge pass, with Grok / xAI as the provider and `grok-4-fast` as the default model (`XAI_MODEL` changes it). The hosted form does not ask for a separate challenge key. On self-hosted Docker (`AGENTGUARD_SELF_HOSTED=1`), the default challenge model is GPT-6.2 Sol (`gpt-6.2-sol`) over the OpenAI-compatible API, and Gemini 4 (`gemini-4-neon`) or Grok / xAI can be chosen instead. Local Docker with Grok CLI auth can run the same advisory pass with no challenge key.
 
 The evidence depends on the file:
 
@@ -196,6 +198,10 @@ pnpm test:e2e
 `AGENTGUARD_REQUIRE_ENGINES=1 pnpm test` fails when a v1 binary is missing. The planted tree is generated into a temporary directory at runtime. It includes a `.cfgaudit.yml` that tries to disable rules. The fixture test expects cfgaudit to report them anyway.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the plugin steps.
+
+## Built with Grok Build
+
+AgentGuard Report was built and shipped end-to-end with Grok Build cloud agents and Grok Bot. Grok also writes the plain-English explanation and fix for each finding, and runs the advisory challenge pass.
 
 ## License
 
