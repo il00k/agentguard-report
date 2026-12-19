@@ -28,6 +28,10 @@ Our application does not write it to disk, the response, the HTML, or our own lo
 
 The challenge pass is a second, advisory review of static findings. It runs only when a challenge key is present. The model call has no tools. Untrusted repository text is fenced, and a malformed verdict falls back to `uncertain` without failing the scan. The pass never hides or deletes a static finding. GPT-6.2 Sol is the preferred challenge model. Gemini 4 is the fallback.
 
+The challenge request carries more repository text than the report card. A code finding sends the 12-line snippet. A lockfile, dependency manifest, or workflow file is sent whole when its numbered lines fit in 60,000 characters. A larger file is sent as a bounded excerpt: its first 40 lines, the finding lines, and the matched package or workflow blocks, all within the same 60,000 characters. Files that look like secret stores are withheld. A path that resolves outside the checkout is refused. Every excerpt is redacted before it is sent. The request goes only to the provider that the challenge key belongs to.
+
+The pass reviews at most 8 findings in one request. When a scan has more, Opengrep findings go first, one slot is held for each other engine that has findings, and the leftover slots go by severity. Findings past that cap stay on the report with an `uncertain` verdict.
+
 A candidate patch from Claude Opus 5.5 or Codex is not a shippable change. Re-scan the repository, run tests, and review the patch by hand before using it.
 
 The key is not placed in a Grok prompt, a queue payload, a background job argument, or a persisted structure. This process has no scan queue.
