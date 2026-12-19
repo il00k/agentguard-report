@@ -15,7 +15,7 @@ pnpm start
 
 `pnpm test:e2e` is the Playwright click-through. It opens the synthetic sample report, which is built from fake example data in memory. Install Chromium once with `pnpm exec playwright install chromium`.
 
-`pnpm start` listens on port 8080. Open http://127.0.0.1:8080. The landing page keeps **Bring your own keys** above the scan-flow diagram and the expandable feature cards. Hosted mode asks for one Grok Build or xAI key on Auto. Set `AGENTGUARD_SELF_HOSTED=1` to show model ID fields.
+`pnpm start` listens on port 8080. Open http://127.0.0.1:8080. The landing page keeps **Bring your own keys** above the scan-flow diagram and the expandable feature cards. Hosted mode asks for one Grok Build or xAI key on Auto. Set `AGENTGUARD_SELF_HOSTED=1` to show model ID fields. Local Grok subscription auth is a separate opt-in: `docker compose -f docker-compose.local.yml` plus `AGENTGUARD_GROK_CLI=1`. That path is blocked on Railway and other hosted platforms. See [README.md](README.md#local-grok-subscription-auth).
 
 Scanner binaries are optional for the unit tests. Install them when you want a fixture scan to exercise every engine:
 

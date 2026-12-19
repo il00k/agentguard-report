@@ -1,0 +1,27 @@
+services:
+  agentguard:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    image: agentguard-report-local
+    user: agentguard
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=512m
+      - /data:rw,uid=10001,gid=10001,mode=1777,size=128m
+      - /var/lib/agentguard/trivy:rw,uid=10001,gid=10001,mode=1777,size=3g
+    volumes:
+      - agentguard-grok-home:/home/agentguard/.grok
+    environment:
+      HOME: /home/agentguard
+      AGENTGUARD_SELF_HOSTED: "1"
+      AGENTGUARD_GROK_CLI: "1"
+    ports:
+      - "127.0.0.1:8080:8080"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  agentguard-grok-home:

@@ -1,5 +1,7 @@
 import { redactText } from "../boundary/redact.ts";
 import { scrubText, type GrokUse } from "./byok.ts";
+import { grokCliEnabled } from "./deployment.ts";
+import { createGrokCli, jsonFromGrokCliText, type GrokCliClient } from "./grok-cli.ts";
 import type { Explanation, OwaspTags, Severity } from "./model.ts";
 
 export type ExplainInput = {
@@ -64,13 +66,16 @@ function itemsFromModel(payload: unknown): ModelItem[] {
   return Array.isArray(items) ? items.filter((item): item is ModelItem => typeof item === "object" && item !== null) : [];
 }
 
-export function explanationsFromModel(text: string, inputs: ExplainInput[]): Map<string, Explanation> {
+export function explanationsFromModel(text: string, inputs: ExplainInput[], tolerant = false): Map<string, Explanation> {
   const stripped = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
   let parsed: unknown;
   try {
     parsed = JSON.parse(stripped) as unknown;
   } catch {
-    return new Map();
+    parsed = tolerant ? jsonFromGrokCliText(text) : undefined;
+    if (parsed === undefined) {
+      return new Map();
+    }
   }
   const byId = new Map<string, Explanation>();
   const known = new Set(inputs.map((input) => input.id));
@@ -130,6 +135,7 @@ export type ExplainOptions = {
   maxCalls?: number;
   signal?: AbortSignal;
   model?: string;
+  grokCli?: GrokCliClient;
 };
 
 export type ExplainOutcome = {
@@ -216,6 +222,41 @@ async function grokExplain(
   }
 }
 
+function explainCliPrompt(inputs: ExplainInput[]): string {
+  const findings = inputs.map((input) => ({
+    id: input.id,
+    severity: input.severity,
+    path: input.path,
+    line: input.startLine,
+    rules: input.rules,
+    title: input.title,
+    message: redactText(input.message).slice(0, 500),
+    owasp: input.owasp,
+    snippet: redactText(input.snippet).slice(0, 400),
+    fixHint: input.fixHint.slice(0, 300),
+  }));
+  return [
+    "You explain static-analysis findings for a developer who has not opened the repository.",
+    "Return ONLY a single strict JSON object with no markdown fences, shaped as {\"items\":[{\"id\":\"...\",\"impact\":\"...\",\"fix\":\"...\"}]}.",
+    "impact is plain English, names the file path and line, names the three OWASP categories, and describes the effect of opening or running the repo.",
+    "fix is a concrete edit. Do not include exploit steps, payloads, or commands that attack a system.",
+    JSON.stringify({ findings }),
+  ].join(" ");
+}
+
+async function grokCliExplain(
+  inputs: ExplainInput[],
+  client: GrokCliClient,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+): Promise<Map<string, Explanation>> {
+  const completed = await client.complete(explainCliPrompt(inputs), timeoutMs, signal);
+  if (!completed.ok) {
+    return new Map();
+  }
+  return explanationsFromModel(completed.text, inputs, true);
+}
+
 function seal(explanation: Explanation, secret: string | undefined): Explanation {
   return {
     source: explanation.source,
@@ -248,6 +289,7 @@ export async function explainFindings(
   const ranked = [...inputs].sort((left, right) => left.id < right.id ? -1 : 1);
   const grokInputs = secret ? ranked.slice(0, maxFindings) : [];
   let failure: GrokFailure | undefined;
+  let usedCli = false;
   if (byok && !secret) {
     failure = "capped";
   } else if (grokInputs.length > 0 && maxCalls < 1) {
@@ -258,6 +300,16 @@ export async function explainFindings(
     for (const [id, explanation] of grok.map) {
       result.set(id, seal(explanation, secret));
     }
+  } else if (!byok && !secret && grokCliEnabled(env) && !disabled && maxCalls >= 1) {
+    const cliInputs = ranked.slice(0, maxFindings);
+    if (cliInputs.length > 0) {
+      const client = options.grokCli ?? createGrokCli(env);
+      const mapped = await grokCliExplain(cliInputs, client, timeoutMs, options.signal);
+      usedCli = mapped.size > 0;
+      for (const [id, explanation] of mapped) {
+        result.set(id, seal(explanation, undefined));
+      }
+    }
   }
   for (const input of inputs) {
     const existing = result.get(input.id);
@@ -265,6 +317,9 @@ export async function explainFindings(
   }
   if (byok) {
     return { byId: result, use: { mode: "byok", outcome: failure ?? "ok" } };
+  }
+  if (usedCli) {
+    return { byId: result, use: { mode: "cli" } };
   }
   if (!secret) {
     return { byId: result, use: { mode: "fallback" } };

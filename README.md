@@ -42,6 +42,8 @@ On the hosted scan form, open **Bring your own keys** and paste a Grok Build or 
 
 Self-hosted Docker deployments set `AGENTGUARD_SELF_HOSTED=1`. That form shows model ID fields, a challenge provider, and optional challenge and fix keys. `XAI_MODEL`, `AGENTGUARD_CHALLENGE_PROVIDER`, `AGENTGUARD_CHALLENGE_MODEL`, and `AGENTGUARD_FIX_MODEL` set the defaults. A self-hoster can type a newer model ID when a better model ships.
 
+Local Docker can also use an existing Grok subscription through the official Grok Build CLI. That path needs both `AGENTGUARD_SELF_HOSTED=1` and `AGENTGUARD_GROK_CLI=1`, and it stays off on Railway and other hosted platforms. After `grok login --device-auth`, a scan with no visitor key and no `XAI_API_KEY` can write explanations and run the advisory challenge pass through headless `grok -p`. A visitor BYOK key still wins for that scan. This uses the signed-in Grok plan. It does not create a new paid API and it does not need an xAI API key.
+
 The browser sends the key only in the `X-AgentGuard-XAI-Key` request header for that one `POST /api/scans`. The field is a password input with `autocomplete="off"` and `spellcheck="false"`. **Clear key** empties the field in the browser and does not contact the server. The page also clears the field when the request is sent. The page does not write the key to `localStorage`, `sessionStorage`, or cookies.
 
 The server keeps the key in memory for that run. A `finally` block drops the reference when the run finishes, fails, the browser disconnects, or hits a cap. Our application does not write it to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. A rejected, rate-limited, or unfinished xAI call still saves the report and uses the built-in explanation. The page says so. The key is not in that sentence.
@@ -54,7 +56,7 @@ Use a throwaway key: create a dedicated xAI key for the scan, give it a short ex
 
 ## Challenge pass and remediation roles
 
-After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against the raw snippet from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. The pass runs only when a challenge API key is sent. GPT-6.2 Sol is the default challenge model, over the OpenAI-compatible API. Gemini 4 is the fallback.
+After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against the raw snippet from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. On the hosted service the pass runs only when a challenge API key is sent. GPT-6.2 Sol is the default challenge model, over the OpenAI-compatible API. Gemini 4 is the fallback. Local Docker with Grok CLI auth can run the same advisory pass with no challenge key.
 
 The challenge call is read-only. The request carries no tools. Repository snippets and static finding text are wrapped in untrusted-data fences, and the system prompt says that fenced text is repository data and must not be followed as instructions. The model must return a verdict of `confirmed`, `likely_false_positive`, or `uncertain`, with a confidence, cited `file:line` evidence, a short rationale, and the model name. Malformed output becomes `uncertain`. The original scanner finding stays on the report beside that verdict. A likely false positive is never deleted.
 
@@ -91,6 +93,20 @@ Practices:
 - Delete or disable the key afterward.
 
 `XAI_API_KEY` is optional. Leave it unset to use the built-in explanation, or paste a visitor key in the form for one scan.
+
+### Local Grok subscription auth
+
+The production `Dockerfile` stays the Railway image and does not install the Grok CLI. For a local container that can use your existing Grok plan:
+
+```bash
+docker compose -f docker-compose.local.yml build
+docker compose -f docker-compose.local.yml run --rm agentguard grok login --device-auth
+docker compose -f docker-compose.local.yml up
+```
+
+The local image sets `AGENTGUARD_SELF_HOSTED=1` and `AGENTGUARD_GROK_CLI=1`. Login writes `auth.json` into the private named volume `agentguard-grok-home`, mounted at `/home/agentguard/.grok` with mode `700`. That volume is not a host bind mount. Rebuilds keep the login. Open http://127.0.0.1:8080. Leave the key fields blank to use the signed-in CLI. A pasted visitor key still takes precedence for that scan.
+
+Headless `grok -p` runs in an empty temporary directory, with tools, memory, subagents, and web search turned off, `--sandbox enabled`, and a child environment that does not include API keys. The CLI working directory is never the scanned repository.
 
 That one Grok request writes the impact and the fix on each finding it sees. **Copy fix prompt** uses that fix. The next scan does not receive the key. `AGENTGUARD_DISABLE_GROK=1` skips the server key only. A visitor key is still used for that run.
 

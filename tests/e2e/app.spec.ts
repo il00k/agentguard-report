@@ -640,4 +640,29 @@ test.describe("mobile", () => {
     await page.getByLabel("Challenge provider").selectOption("xai");
     await expect(page.getByLabel("Challenge model ID")).toHaveValue("future-challenge-model");
   });
+
+  test("hosted landing keeps the local Grok CLI hint hidden", async ({ page }) => {
+    await page.goto("/");
+    await page.locator("#byok summary").click();
+    await expect(page.locator("#grok-cli-status")).toBeHidden();
+  });
+
+  test("self-hosted Grok CLI health shows the local subscription hint", async ({ page }) => {
+    await page.route("**/api/health", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          demoEnabled: true,
+          selfHosted: true,
+          grokCli: { enabled: true, available: true, authenticated: true },
+          models: { grok: "grok-4-fast", challengeProvider: "xai", challengeModel: "grok-4-fast", fixModel: "claude-opus-5-5" },
+        }),
+      });
+    });
+    await page.goto("/");
+    await page.locator("#byok summary").click();
+    await expect(page.locator("#grok-cli-status")).toHaveText("Local Grok CLI subscription auth is active (signed in).");
+  });
 });

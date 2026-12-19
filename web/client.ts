@@ -182,6 +182,7 @@ type HealthInfo = {
   demoEnabled: boolean;
   selfHosted: boolean;
   models?: { grok?: string; challengeProvider?: string; challengeModel?: string; fixModel?: string };
+  grokCli?: { enabled: boolean; available?: boolean; authenticated?: boolean };
 };
 
 async function readHealth(): Promise<HealthInfo> {
@@ -192,9 +193,17 @@ async function readHealth(): Promise<HealthInfo> {
       return { demoEnabled: true, selfHosted: document.body.dataset.selfHosted === "1" };
     }
     const models = isRecord(body.models) ? body.models : undefined;
+    const grokCli = isRecord(body.grokCli) ? body.grokCli : undefined;
     return {
       demoEnabled: body.demoEnabled !== false,
       selfHosted: body.selfHosted === true,
+      grokCli: grokCli
+        ? {
+            enabled: grokCli.enabled === true,
+            available: grokCli.available === true,
+            authenticated: grokCli.authenticated === true,
+          }
+        : undefined,
       models: models
         ? {
             grok: typeof models.grok === "string" ? models.grok : undefined,
@@ -274,7 +283,17 @@ async function deleteOwnedReport(id: string): Promise<boolean> {
 
 let byokWired = false;
 
-function wireByok(selfHostedMode: boolean, models?: HealthInfo["models"]): void {
+function grokCliHint(health: HealthInfo): string | undefined {
+  if (!health.selfHosted || health.grokCli?.enabled !== true) {
+    return undefined;
+  }
+  if (health.grokCli.authenticated === true) {
+    return "Local Grok CLI subscription auth is active (signed in).";
+  }
+  return "Run grok login --device-auth in your local container to use your Grok plan without an API key.";
+}
+
+function wireByok(selfHostedMode: boolean, models?: HealthInfo["models"], grokCliStatus?: string): void {
   const copy = byokCopy(BYOK_CAPS, selfHostedMode);
   const how = document.querySelector("#byok-how");
   const scope = document.querySelector("#byok-scope");
@@ -295,6 +314,16 @@ function wireByok(selfHostedMode: boolean, models?: HealthInfo["models"]): void 
   }
   if (selfHostedPanel instanceof HTMLElement) {
     selfHostedPanel.hidden = !selfHostedMode;
+  }
+  const grokCliNote = document.querySelector("#grok-cli-status");
+  if (grokCliNote instanceof HTMLElement) {
+    if (selfHostedMode && grokCliStatus) {
+      grokCliNote.hidden = false;
+      grokCliNote.textContent = grokCliStatus;
+    } else {
+      grokCliNote.hidden = true;
+      grokCliNote.textContent = "";
+    }
   }
   if (selfHostedMode && models) {
     const grokModel = document.querySelector("#grok-model");
@@ -952,6 +981,6 @@ if (window.location.pathname === "/") {
 void revealSampleLinks().then((health) => {
   selfHostedMode = health.selfHosted || document.body.dataset.selfHosted === "1";
   if (window.location.pathname === "/") {
-    wireByok(selfHostedMode, health.models);
+    wireByok(selfHostedMode, health.models, grokCliHint(health));
   }
 });

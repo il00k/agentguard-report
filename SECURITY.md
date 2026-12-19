@@ -26,7 +26,15 @@ Our application does not write it to disk, the response, the HTML, or our own lo
 
 ## Challenge pass
 
-The challenge pass is a second, advisory review of static findings. It runs only when a challenge key is present. The model call has no tools. Untrusted repository text is fenced, and a malformed verdict falls back to `uncertain` without failing the scan. The pass never hides or deletes a static finding. GPT-6.2 Sol is the preferred challenge model. Gemini 4 is the fallback.
+The challenge pass is a second, advisory review of static findings. On the hosted service it runs only when a challenge key is present. Local Docker with `AGENTGUARD_GROK_CLI=1` can also run that pass through the signed-in Grok CLI when no challenge key is sent. The model call has no tools. Untrusted repository text is fenced, and a malformed verdict falls back to `uncertain` without failing the scan. The pass never hides or deletes a static finding. GPT-6.2 Sol is the preferred challenge model. Gemini 4 is the fallback.
+
+## Local Grok CLI subscription auth
+
+`AGENTGUARD_GROK_CLI=1` is a local-only switch. It turns on only when `AGENTGUARD_SELF_HOSTED=1` is also set, and the process refuses it when `RAILWAY_ENVIRONMENT`, `RAILWAY_PROJECT_ID`, `RAILWAY_SERVICE_ID`, `VERCEL`, `RENDER`, or `FLY_APP_NAME` is present. Hosted Railway mode stays on the single Grok Build or xAI API key on Auto. The hosted process never executes `grok`.
+
+`grok login --device-auth` stores the subscription login in `auth.json` under the Grok home directory. The local Docker workflow keeps that file in the private named volume `agentguard-grok-home`, owned by the non-root `agentguard` user, mode `700`. The health check looks only for a readable non-empty `auth.json`. It does not read, log, or return the file contents, and it does not expose host paths.
+
+Headless `grok -p` is spawned with `shell: false`, an empty temporary working directory, a timeout, and an output cap. The child environment is limited to `HOME`, `PATH`, `LANG`, and `LC_ALL`, plus `GROK_HOME` when that variable is set. API keys and server secrets are not passed to the child. The process uses `--max-turns 1`, `--permission-mode dontAsk`, `--no-memory`, `--no-subagents`, `--disable-web-search`, and `--sandbox enabled`. It does not pass `--json-schema`. The working directory is never the scanned repository and never `/app`. A visitor BYOK key still takes precedence for that scan. Malformed CLI output falls back to the built-in explanation or an `uncertain` challenge verdict. Original scanner findings stay on the report.
 
 A candidate patch from Claude Opus 5.5 or Codex is not a shippable change. Re-scan the repository, run tests, and review the patch by hand before using it.
 

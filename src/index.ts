@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { grokCliBlockedWarning } from "./domain/deployment.ts";
 import { log } from "./log.ts";
 import { trustsRailwayProxy } from "./http/client-ip.ts";
 import { createApp } from "./http/server.ts";
@@ -41,6 +42,10 @@ function seedSample(target: ReportStore): void {
 async function main(): Promise<void> {
   await fs.mkdir(dataDir, { recursive: true });
   await unlinkLegacyReports(dataDir);
+  const grokCliWarning = grokCliBlockedWarning();
+  if (grokCliWarning) {
+    log("grok-cli-disabled", { reason: grokCliWarning });
+  }
   await initSentry();
   await refreshTrivyDb(trivyCacheDir);
   store = openStore();
