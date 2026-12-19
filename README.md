@@ -54,7 +54,19 @@ Use a throwaway key: create a dedicated xAI key for the scan, give it a short ex
 
 ## Challenge pass and remediation roles
 
-After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against the raw snippet from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. The pass runs only when a challenge API key is sent. GPT-6.2 Sol is the default challenge model, over the OpenAI-compatible API. Gemini 4 is the fallback.
+After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against evidence from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. The pass runs only when a challenge API key is sent. GPT-6.2 Sol is the default challenge model, over the OpenAI-compatible API. Gemini 4 is the fallback.
+
+The evidence depends on the file:
+
+- A code finding gets the same 12-line window as the report card.
+- A lockfile or dependency manifest, such as `pnpm-lock.yaml`, `package-lock.json`, `go.mod`, `go.sum`, `Cargo.lock`, or `requirements.txt`, is sent whole when its numbered lines fit in 120,000 characters. Trivy reports every dependency CVE at line 1, so a 12-line window shows only the lockfile header. A larger lockfile sends its first 40 lines and every block that names a package recorded on the finding, including packages dropped from the clipped card message. Blocks that show a flagged version go first. A Maven `groupId:artifactId` name also matches the artifact id line.
+- A workflow under `.github/workflows/` or `.github/actions/` is sent whole under the same 120,000-character cap, so the model sees the trigger, the permissions, and each `uses:` line. A larger workflow keeps its first 40 lines, the finding lines, and every `on:`, `permissions:`, and `uses:` block, then fills the rest of the cap from the top of the file.
+
+Files that look like secret stores stay withheld. A path that resolves outside the checkout is refused. Private-key blocks are redacted in the full file before an excerpt is cut, so a bounded excerpt cannot keep key body lines after dropping the end marker. The report card snippet stays at 12 lines.
+
+The pass reviews at most 8 findings in one request. When a scan has more, Opengrep findings go first, the pass holds one slot for each other engine that has findings, and the leftover slots go by severity. A finding that Opengrep shares with another engine counts as an Opengrep finding. No engine or rule is excluded.
+
+The system prompt tells the model not to mark a zizmor rule such as `unpinned-uses`, `excessive-permissions`, `cache-poisoning`, or `template-injection` as a likely false positive because the pattern is common in CI. The model judges a dependency CVE only from the fenced package and version evidence and the advisory text. When that evidence does not show the package, the verdict is `uncertain`.
 
 The challenge call is read-only. The request carries no tools. Repository snippets and static finding text are wrapped in untrusted-data fences, and the system prompt says that fenced text is repository data and must not be followed as instructions. The model must return a verdict of `confirmed`, `likely_false_positive`, or `uncertain`, with a confidence, cited `file:line` evidence, a short rationale, and the model name. Malformed output becomes `uncertain`. The original scanner finding stays on the report beside that verdict. A likely false positive is never deleted.
 
@@ -149,6 +161,8 @@ AgentGuard Report runs that same cfgaudit binary as one engine. The other engine
 ## Rules
 
 `rules/agentguard.yml` is a starter pack written for this repository and covered by the MIT license. It is not `semgrep-rules` and it is not `opengrep-rules`. The pack looks for remote install scripts, `eval` and `exec`, shell injection, server-side request sinks, prompt-injection text in agent instruction files, and model output passed to a shell or `Function`.
+
+`agentguard.js-ssrf-fetch` skips a `fetch` whose URL starts with a literal same-origin path, such as `` fetch(`/api/reports/${encodeURIComponent(id)}`) `` or `fetch('/api/' + id)`. A URL that starts with `//`, `/\`, `` `/${...}` ``, or `'/' + value` can reach another host, so the rule still flags it.
 
 ## Development
 

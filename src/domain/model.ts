@@ -93,6 +93,11 @@ export type CandidatePatch = {
   model: string;
 };
 
+export type DependencyRef = {
+  name: string;
+  version: string;
+};
+
 export type Finding = {
   id: string;
   engines: EngineId[];
@@ -106,6 +111,7 @@ export type Finding = {
   snippet: string;
   owasp: OwaspTags;
   explanation: Explanation;
+  dependencyRefs?: DependencyRef[];
   challenge?: ChallengeVerdict;
   candidatePatch?: CandidatePatch;
 };
