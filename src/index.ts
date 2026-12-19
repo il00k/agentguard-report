@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { log } from "./log.ts";
+import { trustsRailwayProxy } from "./http/client-ip.ts";
 import { createApp } from "./http/server.ts";
 import { initSentry } from "./observability/sentry.ts";
 import { packageRoot } from "./paths.ts";
@@ -55,6 +56,7 @@ async function main(): Promise<void> {
     rulesDir: path.join(root, "rules"),
     trivyCacheDir,
     webDir: path.join(root, "web"),
+    trustRailwayProxy: trustsRailwayProxy(),
   });
   server.listen(port, host, () => {
     log("listen", { host, port });

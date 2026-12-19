@@ -9,10 +9,11 @@ import {
   ByokLimited,
   ByokRunCanceled,
   ByokTableFull,
+  byokConfirmMessage,
   byokHeaderOnlyMessage,
+  byokRiskAccepted,
   byokShapeMessage,
   byokTimeoutMessage,
-  clientAddress,
   createByokRateGate,
   noteForByokUse,
   queryCarriesSecret,
@@ -24,6 +25,7 @@ import {
   type GrokUse,
   type KeyLease,
 } from "../domain/byok.ts";
+import { clientIpFromRequest, trustsRailwayProxy } from "./client-ip.ts";
 import { reportToSarif } from "../domain/sarif-export.ts";
 import { ENGINE_IDS, isReportId, reportIdFor, type Report, type ReportId } from "../domain/model.ts";
 import { resolveBinary } from "../process/which.ts";
@@ -49,6 +51,7 @@ export type ScanExecution = {
   byok?: KeyLease;
   signal?: AbortSignal;
   onGrok?: (use: GrokUse) => void;
+  fetchImpl?: typeof fetch;
 };
 
 export type AppDeps = {
@@ -62,6 +65,8 @@ export type AppDeps = {
   now?: () => number;
   executeScan?: (input: ScanExecution) => Promise<Report>;
   onServerError?: (error: unknown) => void;
+  fetchImpl?: typeof fetch;
+  trustRailwayProxy?: boolean;
 };
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -70,7 +75,24 @@ const SECURITY_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "x-frame-options": "DENY",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
 };
+
+function headersFor(pathname: string, extra: Record<string, string> = {}): Record<string, string> {
+  const headers = { ...SECURITY_HEADERS, ...extra };
+  if (pathname === "/api" || pathname.startsWith("/api/")) {
+    headers["cache-control"] = "no-store";
+  }
+  return headers;
+}
+
+function requestPath(req: http.IncomingMessage): string {
+  try {
+    return new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  } catch {
+    return "/";
+  }
+}
 
 const inflight = new Map<string, Promise<Report>>();
 let activeScans = 0;
@@ -123,22 +145,28 @@ function withRunCap(work: Promise<Report>, ms: number, abort: () => void): Promi
   });
 }
 
-function send(res: http.ServerResponse, status: number, body: string, type: string): void {
-  res.writeHead(status, { "content-type": type, ...SECURITY_HEADERS });
+function send(
+  res: http.ServerResponse,
+  status: number,
+  body: string,
+  type: string,
+  pathname: string,
+): void {
+  res.writeHead(status, { "content-type": type, ...headersFor(pathname) });
   res.end(body);
 }
 
-function sendJson(res: http.ServerResponse, status: number, value: unknown): void {
-  send(res, status, JSON.stringify(value), "application/json; charset=utf-8");
+function sendJson(res: http.ServerResponse, status: number, value: unknown, pathname: string): void {
+  send(res, status, JSON.stringify(value), "application/json; charset=utf-8", pathname);
 }
 
-function sendFile(res: http.ServerResponse, filePath: string, type: string): void {
+function sendFile(res: http.ServerResponse, filePath: string, type: string, pathname: string): void {
   fs.readFile(filePath, (error, data) => {
     if (error) {
-      send(res, 404, "Not found", "text/plain; charset=utf-8");
+      send(res, 404, "Not found", "text/plain; charset=utf-8", pathname);
       return;
     }
-    res.writeHead(200, { "content-type": type, ...SECURITY_HEADERS });
+    res.writeHead(200, { "content-type": type, ...headersFor(pathname) });
     res.end(data);
   });
 }
@@ -233,6 +261,7 @@ async function scanOne(input: ScanExecution): Promise<Report> {
       byok: input.byok,
       signal: input.signal,
       onGrok: input.onGrok,
+      fetchImpl: input.deps.fetchImpl,
     });
     if (report.id !== input.id) {
       throw new Error("report id did not match the repository");
@@ -277,62 +306,63 @@ function assetPath(deps: AppDeps, name: string): { file: string; type: string } 
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps: AppDeps): Promise<void> {
   const method = req.method ?? "GET";
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
-  if (method === "GET" && url.pathname === "/api/health") {
+  const pathname = url.pathname;
+  if (method === "GET" && pathname === "/api/health") {
     const engines: Record<string, boolean> = {};
     for (const id of ENGINE_IDS) {
       engines[id] = resolveBinary(id) !== undefined;
     }
-    sendJson(res, 200, { ok: true, engines });
+    sendJson(res, 200, { ok: true, engines }, pathname);
     return;
   }
-  if (method === "GET" && url.pathname === "/api/reports") {
-    sendJson(res, 200, deps.store.list());
+  if (method === "GET" && pathname === "/api/reports") {
+    sendJson(res, 200, deps.store.list(), pathname);
     return;
   }
-  const exportMatch = /^\/api\/reports\/([^/]+)\/export\.(json|sarif)$/.exec(url.pathname);
+  const exportMatch = /^\/api\/reports\/([^/]+)\/export\.(json|sarif)$/.exec(pathname);
   if (method === "GET" && exportMatch) {
     const id = decodeURIComponent(exportMatch[1] ?? "");
     const kind = exportMatch[2];
     if (!isReportId(id)) {
-      sendJson(res, 404, { error: "Report not found." });
+      sendJson(res, 404, { error: "Report not found." }, pathname);
       return;
     }
     const report = deps.store.get(id);
     if (!report) {
-      sendJson(res, 404, { error: "Report not found." });
+      sendJson(res, 404, { error: "Report not found." }, pathname);
       return;
     }
     if (kind === "sarif") {
-      sendJson(res, 200, reportToSarif(report));
+      sendJson(res, 200, reportToSarif(report), pathname);
       return;
     }
-    sendJson(res, 200, report);
+    sendJson(res, 200, report, pathname);
     return;
   }
-  const reportMatch = /^\/api\/reports\/([^/]+)$/.exec(url.pathname);
+  const reportMatch = /^\/api\/reports\/([^/]+)$/.exec(pathname);
   if (method === "GET" && reportMatch) {
     const id = decodeURIComponent(reportMatch[1] ?? "");
     if (!isReportId(id)) {
-      sendJson(res, 404, { error: "Report not found." });
+      sendJson(res, 404, { error: "Report not found." }, pathname);
       return;
     }
     const report = deps.store.get(id);
     if (!report) {
-      sendJson(res, 404, { error: "Report not found." });
+      sendJson(res, 404, { error: "Report not found." }, pathname);
       return;
     }
-    sendJson(res, 200, report);
+    sendJson(res, 200, report, pathname);
     return;
   }
-  if (method === "POST" && url.pathname === "/api/scans") {
+  if (method === "POST" && pathname === "/api/scans") {
     if (queryCarriesSecret(url)) {
       dropHeader(req, BYOK_HEADER);
-      sendJson(res, 400, { error: byokHeaderOnlyMessage() });
+      sendJson(res, 400, { error: byokHeaderOnlyMessage() }, pathname);
       return;
     }
     const header = readByokHeader(dropHeader(req, BYOK_HEADER));
     if (header.state === "invalid") {
-      sendJson(res, 400, { error: byokShapeMessage() });
+      sendJson(res, 400, { error: byokShapeMessage() }, pathname);
       return;
     }
     const lease = header.state === "present" ? header.lease : undefined;
@@ -352,29 +382,33 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     try {
       let body = await readBody(req, 4_096);
       if (body === undefined) {
-        sendJson(res, 413, { error: "Request body is too large." });
+        sendJson(res, 413, { error: "Request body is too large." }, pathname);
         return;
       }
       let payload: unknown;
       try {
         payload = JSON.parse(body);
       } catch {
-        sendJson(res, 400, { error: "Send JSON with a url field." });
+        sendJson(res, 400, { error: "Send JSON with a url field." }, pathname);
         return;
       }
       if (isRecord(payload) && recordCarriesSecret(payload)) {
         body = "";
-        sendJson(res, 400, { error: byokHeaderOnlyMessage() });
+        sendJson(res, 400, { error: byokHeaderOnlyMessage() }, pathname);
         return;
       }
       if (!isRecord(payload) || typeof payload.url !== "string") {
-        sendJson(res, 400, { error: "Send JSON with a url field." });
+        sendJson(res, 400, { error: "Send JSON with a url field." }, pathname);
+        return;
+      }
+      if (lease && !byokRiskAccepted(payload)) {
+        sendJson(res, 400, { error: byokConfirmMessage() }, pathname);
         return;
       }
       if (lease && (controller.signal.aborted || res.closed)) {
         onClose();
         if (!res.headersSent) {
-          sendJson(res, 408, { error: byokTimeoutMessage() });
+          sendJson(res, 408, { error: byokTimeoutMessage() }, pathname);
         }
         return;
       }
@@ -385,7 +419,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
         onGrok: (next) => {
           use = next;
         },
-        clientIp: clientAddress(req.socket.remoteAddress),
+        clientIp: clientIpFromRequest(
+          req.socket.remoteAddress,
+          req.headers,
+          deps.trustRailwayProxy ?? trustsRailwayProxy(),
+        ),
       });
       const report = lease
         ? await withRunCap(scan, deps.byokRunTimeoutMs ?? BYOK_CAPS.runTimeoutMs, () => controller.abort())
@@ -399,34 +437,34 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       const responseBody = clean && note ? { ...clean, grokNote: note } : clean;
       const encoded = responseBody ? JSON.stringify(responseBody) : "";
       if (!clean || !responseBody || (secret !== undefined && (JSON.stringify(clean).includes(secret) || encoded.includes(secret)))) {
-        sendJson(res, 500, { error: "The scan failed before a report could be saved." });
+        sendJson(res, 500, { error: "The scan failed before a report could be saved." }, pathname);
         return;
       }
       deps.store.save(clean);
-      send(res, 200, encoded, "application/json; charset=utf-8");
+      send(res, 200, encoded, "application/json; charset=utf-8", pathname);
     } catch (error) {
       const cleaned = scrubError(error, lease?.read());
       if (cleaned instanceof ByokRunCanceled) {
-        sendJson(res, 408, { error: cleaned.message });
+        sendJson(res, 408, { error: cleaned.message }, pathname);
         return;
       }
       if (cleaned instanceof ByokLimited || cleaned instanceof ByokTableFull) {
-        sendJson(res, 429, { error: cleaned.message });
+        sendJson(res, 429, { error: cleaned.message }, pathname);
         return;
       }
       if (cleaned instanceof ScanBusy) {
-        sendJson(res, 429, { error: cleaned.message });
+        sendJson(res, 429, { error: cleaned.message }, pathname);
         return;
       }
       if (cleaned instanceof FetchError) {
-        sendJson(res, 422, { error: cleaned.message });
+        sendJson(res, 422, { error: cleaned.message }, pathname);
         return;
       }
       log("scan-error", { name: cleaned instanceof Error ? cleaned.name : "error" });
       const reportError = deps.onServerError ?? captureServerError;
       await reportError(cleaned);
       if (!res.headersSent) {
-        sendJson(res, 500, { error: "The scan failed before a report could be saved." });
+        sendJson(res, 500, { error: "The scan failed before a report could be saved." }, pathname);
       }
     } finally {
       if (lease) {
@@ -436,25 +474,25 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     }
     return;
   }
-  if (method === "GET" && url.pathname === "/") {
-    sendFile(res, path.join(deps.webDir, "index.html"), "text/html; charset=utf-8");
+  if (method === "GET" && pathname === "/") {
+    sendFile(res, path.join(deps.webDir, "index.html"), "text/html; charset=utf-8", pathname);
     return;
   }
-  const pageMatch = /^\/report\/([^/]+)$/.exec(url.pathname);
+  const pageMatch = /^\/report\/([^/]+)$/.exec(pathname);
   if (method === "GET" && pageMatch) {
-    sendFile(res, path.join(deps.webDir, "report.html"), "text/html; charset=utf-8");
+    sendFile(res, path.join(deps.webDir, "report.html"), "text/html; charset=utf-8", pathname);
     return;
   }
-  if (method === "GET" && url.pathname.startsWith("/assets/")) {
-    const asset = assetPath(deps, decodeURIComponent(url.pathname.slice("/assets/".length)));
+  if (method === "GET" && pathname.startsWith("/assets/")) {
+    const asset = assetPath(deps, decodeURIComponent(pathname.slice("/assets/".length)));
     if (!asset || !fs.existsSync(asset.file)) {
-      send(res, 404, "Not found", "text/plain; charset=utf-8");
+      send(res, 404, "Not found", "text/plain; charset=utf-8", pathname);
       return;
     }
-    sendFile(res, asset.file, asset.type);
+    sendFile(res, asset.file, asset.type, pathname);
     return;
   }
-  send(res, 404, "Not found", "text/plain; charset=utf-8");
+  send(res, 404, "Not found", "text/plain; charset=utf-8", pathname);
 }
 
 export function createApp(deps: AppDeps): http.Server {
@@ -463,7 +501,7 @@ export function createApp(deps: AppDeps): http.Server {
       log("http-error", { name: error instanceof Error ? error.name : "error" });
       void captureServerError(error);
       if (!res.headersSent) {
-        sendJson(res, 500, { error: "The server hit an unexpected error." });
+        sendJson(res, 500, { error: "The server hit an unexpected error." }, requestPath(req));
       } else {
         res.end();
       }

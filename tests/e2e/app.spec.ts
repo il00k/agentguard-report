@@ -1,5 +1,16 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { byokCopy, byokRejectedNote } from "../../src/domain/byok.ts";
+import {
+  BYOK_CHECKBOX_LABEL,
+  BYOK_CLEAR_HELP,
+  BYOK_DISCLAIMER,
+  BYOK_HELPER_STEPS,
+  BYOK_HELPER_TITLE,
+  BYOK_LOCAL_BODY,
+  BYOK_LOCAL_TITLE,
+  byokConfirmMessage,
+  byokCopy,
+  byokRejectedNote,
+} from "../../src/domain/byok.ts";
 import { plainTitle } from "../../src/domain/fix-prompt.ts";
 
 type Finding = {
@@ -80,10 +91,39 @@ async function exerciseByok(page: Page): Promise<void> {
   await expect(page.locator("#byok-how")).toHaveText(copy.how);
   await expect(page.locator("#byok-scope")).toHaveText(copy.scope);
   await expect(page.locator("#byok-wipe")).toHaveText(copy.wipe);
+  await expect(page.locator("#byok-wipe")).not.toContainText("or logs.");
+  await expect(page.getByText(BYOK_HELPER_TITLE)).toBeVisible();
+  for (const step of BYOK_HELPER_STEPS) {
+    await expect(page.locator("#byok-help")).toContainText(step);
+  }
+  await expect(page.getByLabel(BYOK_CHECKBOX_LABEL)).toBeVisible();
+  await expect(page.locator("#byok-clear-help")).toHaveText(BYOK_CLEAR_HELP);
+  await expect(page.locator("#byok-disclaimer")).toHaveText(BYOK_DISCLAIMER);
+  await expect(page.locator("#byok-disclaimer")).not.toContainText("No warranty");
+  await expect(page.locator("#byok-disclaimer")).not.toContainText("as is");
+  await expect(page.locator("body")).not.toContainText("without warranties of any kind");
+  await expect(page.getByText(BYOK_LOCAL_TITLE)).toBeVisible();
+  await expect(page.getByText(BYOK_LOCAL_BODY)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Local-run instructions" })).toHaveAttribute(
+    "href",
+    "https://github.com/il00k/agentguard-report#run-it-yourself",
+  );
   await field.fill(VISITOR_KEY);
+  const clearRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/")) {
+      clearRequests.push(request.url());
+    }
+  });
   await page.getByRole("button", { name: "Clear key" }).click();
   await expect(field).toHaveValue("");
+  expect(clearRequests).toEqual([]);
   await field.fill(VISITOR_KEY);
+  await page.getByLabel("GitHub repository URL").fill("https://example.com/owner/repo");
+  await page.getByRole("button", { name: "Scan repository" }).click();
+  await expect(page.getByRole("alert")).toHaveText(byokConfirmMessage());
+  await expect(field).toHaveValue(VISITOR_KEY);
+  await page.getByLabel(BYOK_CHECKBOX_LABEL).check();
   const requestPromise = page.waitForRequest((request) => request.url().includes("/api/scans"));
   const responsePromise = page.waitForResponse((item) => item.url().includes("/api/scans"));
   await page.getByLabel("GitHub repository URL").fill("https://example.com/owner/repo");

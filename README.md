@@ -38,11 +38,43 @@ Set `XAI_API_KEY` to fill explanations from the xAI Grok API. The model defaults
 
 On the scan form, open **Bring your own xAI key** and paste a key from the xAI console. Leave the field blank when you want the server key, or the built-in explanation if the server has no key.
 
-The browser sends the key only in the `X-AgentGuard-XAI-Key` request header for that one `POST /api/scans`. The field is a password input with `autocomplete="off"` and `spellcheck="false"`. The page clears it when the request is sent, and **Clear key** clears it sooner. The page does not write the key to `localStorage`, `sessionStorage`, or cookies.
+The browser sends the key only in the `X-AgentGuard-XAI-Key` request header for that one `POST /api/scans`. The field is a password input with `autocomplete="off"` and `spellcheck="false"`. **Clear key** empties the field in the browser and does not contact the server. The page also clears the field when the request is sent. The page does not write the key to `localStorage`, `sessionStorage`, or cookies.
 
-The server keeps the key in memory for that run. A `finally` block drops the reference when the run finishes, fails, or hits a cap. The key is not written to SQLite, disk, the response, the HTML, or logs. A rejected, rate-limited, or unfinished xAI call still saves the report and uses the built-in explanation. The page says so. The key is not in that sentence.
+The server keeps the key in memory for that run. A `finally` block drops the reference when the run finishes, fails, the browser disconnects, or hits a cap. Our application does not write it to SQLite, disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. A rejected, rate-limited, or unfinished xAI call still saves the report and uses the built-in explanation. The page says so. The key is not in that sentence.
 
-A run stops at 120 seconds. The Grok call stops at 20 seconds. The server sends at most 8 findings in 1 Grok request. One address can start 4 of these scans in 1 hour.
+A keyed scan requires the acknowledgement checkbox. The browser will not send a key until that box is ticked, and `POST /api/scans` rejects a keyed request whose JSON body does not set `byokRiskAccepted` to `true`. Use a temporary, restricted, low-balance key and revoke it after the scan, or run the tool locally.
+
+A run stops at 120 seconds. The Grok call stops at 20 seconds. The server sends at most 8 findings in 1 Grok request. One address can start 4 of these scans in 1 hour. The cap counts every scan that carries a key, including a repository with zero findings and a scan that never calls Grok. On Railway the address is the client IP Railway's proxy sets in `X-Real-IP`, and only when the request carries `X-Railway-Edge` or `X-Railway-Request-Id`. If `X-Real-IP` is missing, the process uses a single-hop `X-Forwarded-For`, or the rightmost hop when the header has more than one address, so a client-supplied prefix cannot choose the bucket. A caller that omits those edge headers is keyed by the socket address. Outside Railway the address is the socket remote address, and forwarded headers are ignored.
+
+Use a throwaway key: create a dedicated xAI key for the scan, give it a short expiry or revoke it afterward, fund the team with a small prepaid balance and turn off auto top-up, and restrict the key to the chat endpoint and model you need.
+
+## Run it yourself
+
+If you don't want to trust a hosted service with your key, run AgentGuard on your own machine.
+
+Requirements: Docker, and a local checkout of this repository.
+
+```bash
+docker build -t agentguard-report .
+docker run --rm -p 127.0.0.1:8080:8080 \
+  --read-only --tmpfs /tmp:rw,size=512m \
+  --tmpfs /data:rw,uid=1000,gid=1000,mode=1777,size=128m \
+  --tmpfs /var/lib/agentguard/trivy:rw,uid=1000,gid=1000,mode=1777,size=3g \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -e XAI_API_KEY="$XAI_API_KEY" \
+  agentguard-report
+```
+
+The image writes SQLite reports under `/data` and the Trivy cache under `/var/lib/agentguard/trivy`. Those paths, and `/tmp` for clone work, need the tmpfs mounts above when the root filesystem is read-only. The sizes leave room for a 50 MB checkout plus Git metadata, and for the Trivy database written at startup. Open http://127.0.0.1:8080.
+
+Practices:
+
+- Run in a container with a read-only filesystem and all capabilities dropped.
+- Pass the key as an environment variable for that run only. Don't bake it into the image, commit it, or mount it from a shared file.
+- Bind to localhost, and keep the container off your internal network.
+- Delete or disable the key afterward.
+
+`XAI_API_KEY` is optional. Leave it unset to use the built-in explanation, or paste a visitor key in the form for one scan.
 
 That one Grok request writes the impact and the fix on each finding it sees. **Copy fix prompt** uses that fix. The next scan does not receive the key. `AGENTGUARD_DISABLE_GROK=1` skips the server key only. A visitor key is still used for that run.
 
@@ -50,12 +82,7 @@ Each finding has **Copy fix prompt**. That copies a prompt you can paste into Cu
 
 Set `SENTRY_DSN` to send server errors to Sentry. Leave it unset and the process does not contact Sentry.
 
-A container build is in the `Dockerfile`. It installs the same pinned binaries, keeps the Apache license files under `/usr/local/share/agentguard/licenses`, and listens on port 8080.
-
-```bash
-docker build -t agentguard-report .
-docker run --rm -p 8080:8080 -e XAI_API_KEY agentguard-report
-```
+A container build is in the `Dockerfile`. It installs the same pinned binaries, keeps the Apache license files under `/usr/local/share/agentguard/licenses`, and listens on port 8080. The read-only localhost command is in [Run it yourself](#run-it-yourself).
 
 ## Architecture
 

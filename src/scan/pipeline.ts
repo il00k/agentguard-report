@@ -38,6 +38,7 @@ export async function scanDirectory(input: {
   byok?: KeyLease;
   signal?: AbortSignal;
   onGrok?: (use: GrokUse) => void;
+  fetchImpl?: typeof fetch;
 }): Promise<Report> {
   const owner = input.source.kind === "github" ? input.source.owner : ".sample";
   const repo = input.source.kind === "github" ? input.source.repo : input.source.name;
@@ -101,7 +102,7 @@ export async function scanDirectory(input: {
       explanations = await input.explain(explainInputs);
       input.onGrok?.({ mode: "fallback" });
     } else {
-      const explained = await explainFindings(explainInputs, process.env, fetch, {
+      const explained = await explainFindings(explainInputs, process.env, input.fetchImpl ?? fetch, {
         byok,
         apiKey,
         maxFindings: byok ? BYOK_CAPS.maxFindings : undefined,

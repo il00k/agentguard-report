@@ -168,6 +168,39 @@ button:disabled { opacity: 0.55; cursor: progress; }
   font-size: 14px;
 }
 .byok-row input:focus { outline: 2px solid #94a3b8; outline-offset: 1px; }
+.byok-help { margin: 4px 0 14px; }
+.byok-help p, .byok-disclaimer, .byok-local p { margin: 0 0 8px; }
+.byok-help ol {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: #334155;
+  font-size: 13px;
+}
+.byok-help li { margin: 0 0 8px; }
+.byok-help code {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.byok-confirm {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 14px 0 12px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.byok-confirm input {
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
+.byok-clear-help, .byok-disclaimer, .byok-local {
+  color: #334155;
+  font-size: 13px;
+}
+.byok-clear-help { margin: 10px 0 0; }
+.byok-local { margin-top: 4px; }
+.byok-local a { color: var(--ink); }
 .status, .error { min-height: 1.25em; margin: 10px 0 0; font-size: 13px; }
 .status { color: var(--muted); }
 .error { color: var(--critical); }
