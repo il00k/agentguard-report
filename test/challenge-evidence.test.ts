@@ -42,7 +42,7 @@ function trivyFindings(repoDir: string, target: string, vulns: { pkg: string; ve
   }));
 }
 
-function workflowFinding(pathName: string, line: number, rule: string): Finding {
+function findingAt(pathName: string, line: number, rule: string): Finding {
   return {
     id: `wf-${String(line)}`,
     engines: ["zizmor"],
@@ -189,7 +189,7 @@ test("a workflow finding sees the whole file with trigger, permissions, and uses
   const repoDir = tempRepo({ ".github/workflows/release.yml": WORKFLOW, ".github/actions/setup/action.yml": WORKFLOW });
   try {
     for (const file of [".github/workflows/release.yml", ".github/actions/setup/action.yml"]) {
-      const evidence = contextForFinding(repoDir, workflowFinding(file, 30, "zizmor/unpinned-uses"));
+      const evidence = contextForFinding(repoDir, findingAt(file, 30, "zizmor/unpinned-uses"));
       assert.match(evidence, /^ {3}3 {4}pull_request_target:$/m);
       assert.match(evidence, /^ {3}5 {2}permissions: write-all$/m);
       assert.match(evidence, /^ {2}30 {8}- uses: actions\/checkout@v4$/m);
@@ -225,7 +225,7 @@ test("a huge workflow keeps the header, the finding, and far permissions and use
   ].join("\n");
   const repoDir = tempRepo({ ".github/workflows/big.yaml": text });
   try {
-    const evidence = contextForFinding(repoDir, workflowFinding(".github/workflows/big.yaml", 1_507, "zizmor/cache-poisoning"));
+    const evidence = contextForFinding(repoDir, findingAt(".github/workflows/big.yaml", 1_507, "zizmor/cache-poisoning"));
     assert.ok(evidence.length <= EVIDENCE_CAP, String(evidence.length));
     assert.match(evidence, /^ {3}2 {4}pull_request_target:$/m);
     assert.match(evidence, /^1507 {8}- uses: actions\/cache@v4$/m);
@@ -243,11 +243,11 @@ test("code findings keep the 12-line snippet, and secret stores and checkout esc
   const repoDir = tempRepo({ "src/app.py": code, ".env": "TOKEN=1\n" });
   try {
     fs.symlinkSync(path.join(outside, "pnpm-lock.yaml"), path.join(repoDir, "pnpm-lock.yaml"));
-    const python = { ...workflowFinding("src/app.py", 20, "agentguard.python-eval"), engines: ["opengrep" as const] };
+    const python = { ...findingAt("src/app.py", 20, "agentguard.python-eval"), engines: ["opengrep" as const] };
     assert.equal(contextForFinding(repoDir, python), readSnippet(repoDir, "src/app.py", 20, 20));
     assert.equal(contextForFinding(repoDir, python).split("\n").length, 12);
-    assert.match(contextForFinding(repoDir, workflowFinding(".env", 1, "secret:generic")), /withheld because this file looks like a secret store/);
-    assert.match(contextForFinding(repoDir, workflowFinding("pnpm-lock.yaml", 1, "CVE-2024-0001")), /withheld because the path escapes the checkout/);
+    assert.match(contextForFinding(repoDir, findingAt(".env", 1, "secret:generic")), /withheld because this file looks like a secret store/);
+    assert.match(contextForFinding(repoDir, findingAt("pnpm-lock.yaml", 1, "CVE-2024-0001")), /withheld because the path escapes the checkout/);
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
