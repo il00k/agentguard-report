@@ -268,6 +268,32 @@ test("the challenge request carries the prioritized findings and caps the rest",
   assert.equal(capped.length, findings.length - 4);
 });
 
+test("the challenge system prompt guards deterministic workflow rules and lockfile CVEs", async () => {
+  const prompts: string[] = [];
+  const fetchImpl: typeof fetch = async (url, init) => {
+    const body = JSON.parse(String(init?.body)) as {
+      messages?: { role: string; content: string }[];
+      systemInstruction?: { parts: { text: string }[] };
+    };
+    prompts.push(body.messages?.find((message) => message.role === "system")?.content ?? body.systemInstruction?.parts[0]?.text ?? "");
+    return String(url).includes("generativelanguage")
+      ? Response.json({ candidates: [{ content: { parts: [{ text: "{\"verdicts\":[]}" }] } }] })
+      : Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
+  };
+  await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "openai" });
+  await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "gemini" });
+  assert.equal(prompts.length, 2);
+  for (const prompt of prompts) {
+    for (const rule of ["unpinned-uses", "excessive-permissions", "cache-poisoning", "template-injection"]) {
+      assert.match(prompt, new RegExp(`zizmor[^.]*${rule}`));
+    }
+    assert.match(prompt, /Do not mark one likely_false_positive because unpinned actions or broad permissions are common in CI\./);
+    assert.match(prompt, /dependency and lockfile CVEs, judge strictly from the fenced package and version evidence and the advisory text/);
+    assert.match(prompt, /likely_false_positive only when the fenced evidence shows the flagged package at a version the advisory does not affect/);
+    assert.match(prompt, /does not show the flagged package, return uncertain/);
+  }
+});
+
 test("a challenge timeout message can name the extended run limit", () => {
   assert.match(byokTimeoutMessage(160_000), /160 second limit/);
   assert.match(byokTimeoutMessage(), /120 second limit/);
