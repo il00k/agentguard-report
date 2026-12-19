@@ -592,6 +592,7 @@ test("a retry does not join a scan that was already canceled", { timeout: 10_000
   const report = userReport();
   let release: (() => void) | undefined;
   let started = 0;
+  let firstAborted = false;
   const server = createApp({
     store,
     rulesDir: dir,
@@ -606,6 +607,7 @@ test("a retry does not join a scan that was already canceled", { timeout: 10_000
       return new Promise((resolve, reject) => {
         release = () => resolve(report);
         execution.signal?.addEventListener("abort", () => {
+          firstAborted = true;
           reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
         });
       });
@@ -636,6 +638,11 @@ test("a retry does not join a scan that was already canceled", { timeout: 10_000
       }
     }, 10);
   });
+  const abortDeadline = Date.now() + 2_000;
+  while (!firstAborted && Date.now() < abortDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(firstAborted, true);
   const retry = await fetch(`http://127.0.0.1:${String(port)}/api/scans`, {
     method: "POST",
     headers: { "content-type": "application/json" },
