@@ -296,7 +296,11 @@ function wireScanClear(): void {
     scanAbort = undefined;
     scan.disabled = false;
     input.disabled = false;
+    const generation = scanGeneration;
     void deleteCurrentSession().then((cleared) => {
+      if (generation !== scanGeneration) {
+        return;
+      }
       if (!cleared) {
         error.textContent = "The session report could not be deleted.";
       }
@@ -335,6 +339,7 @@ function wireForm(): void {
     scanAbort?.abort();
     const abort = new AbortController();
     scanAbort = abort;
+    scanGeneration += 1;
     const generation = scanGeneration;
     void (async () => {
       const secrets: string[] = [];

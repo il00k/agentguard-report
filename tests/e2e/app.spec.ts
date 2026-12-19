@@ -191,6 +191,24 @@ test.describe("desktop", () => {
     await expect(page.getByRole("alert")).toHaveText("The session report could not be deleted.");
   });
 
+  test("a late Clear failure does not replace a later scan error", async ({ page }) => {
+    await page.goto("/");
+    await page.route("**/api/session", async (route) => {
+      if (route.request().method() === "DELETE") {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "failed" }) });
+        return;
+      }
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await page.getByLabel("GitHub repository URL").fill("https://example.com/owner/repo");
+    await page.getByRole("button", { name: "Scan repository" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
+    await page.waitForTimeout(1000);
+    await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
+  });
+
   test("the sample link opens the planted report", async ({ page }) => {
     await openSample(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("planted-agent");
