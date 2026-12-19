@@ -236,18 +236,26 @@ function place(
   pen: Pen,
   text: string,
   style: Style,
-  at: { x: number; y: number; width: number; align?: "left" | "right"; height?: number },
+  at: { x: number; y: number; width: number; align?: "left" | "right" },
 ): void {
   const doc = styled(pen, style);
   const cursor = doc.y;
   doc.text(printable(pen, text, style.face), at.x, at.y, {
     width: at.width,
     align: at.align,
-    height: at.height,
-    ellipsis: at.height !== undefined,
     lineGap: LINE_GAP,
   });
   doc.y = cursor;
+}
+
+function marginLine(pen: Pen, text: string, at: { x: number; y: number; width: number; align?: "left" | "right" }): void {
+  const doc = styled(pen, TEXT.small);
+  doc.text(printable(pen, text, TEXT.small.face), at.x, at.y, {
+    width: at.width,
+    align: at.align,
+    height: doc.currentLineHeight(true),
+    ellipsis: true,
+  });
 }
 
 function ensureSpace(pen: Pen, height: number): void {
@@ -538,13 +546,12 @@ function drawFooters(pen: Pen, report: Report): void {
   for (let index = 0; index < range.count; index += 1) {
     pen.doc.switchToPage(range.start + index);
     rule(pen, y - 9);
-    place(pen, label, TEXT.small, { x: LEFT, y, width: WIDTH - 80, height: 11 });
-    place(pen, `Page ${String(index + 1)} of ${String(range.count)}`, TEXT.small, {
+    marginLine(pen, label, { x: LEFT, y, width: WIDTH - 80 });
+    marginLine(pen, `Page ${String(index + 1)} of ${String(range.count)}`, {
       x: LEFT + WIDTH - 80,
       y,
       width: 80,
       align: "right",
-      height: 11,
     });
   }
 }

@@ -209,7 +209,10 @@ test("the sample PDF is marked as fake example data on every page", async () => 
   assert.ok(squashed(text).includes(squashed(SAMPLE_NOTICE)));
   assert.equal(text.split("Sample report, fake example data").length - 1, pages);
   for (const finding of syntheticSampleReport().findings) {
-    assert.ok(text.includes(finding.rules[0] ?? ""), finding.id);
+    assert.ok(finding.rules.length > 0, finding.id);
+    for (const rule of finding.rules) {
+      assert.ok(text.includes(rule), rule);
+    }
   }
 });
 
