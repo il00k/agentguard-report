@@ -183,7 +183,7 @@ test("a challenge key is header-only, requires acknowledgement, and never lands 
       body: JSON.stringify({ url: REPO_URL, byokRiskAccepted: true, challengeProvider: "gemini-typo" }),
     });
     assert.equal(badProvider.status, 400);
-    assert.match(await badProvider.text(), /GPT-6.2 Sol or Gemini 4/);
+    assert.match(await badProvider.text(), /supported challenge provider/);
     assert.equal(app.calls.length, 0);
 
     const bodyKey = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
@@ -236,7 +236,15 @@ test("a challenge key is header-only, requires acknowledgement, and never lands 
 });
 
 test("an xAI key still works when no challenge key is sent", async () => {
-  const app = await harness();
+  let challengeProvider: string | undefined;
+  let challengeModel: string | undefined;
+  let reusedKey = false;
+  const app = await harness(async (execution) => {
+    challengeProvider = execution.challengeProvider;
+    challengeModel = execution.challengeModel;
+    reusedKey = execution.challengeKey === execution.byok && execution.byok?.read() === "xai-test-fixture-key-0001";
+    return sampleReport();
+  });
   try {
     const response = await fetch(`http://127.0.0.1:${String(app.port)}/api/scans`, {
       method: "POST",
@@ -245,7 +253,9 @@ test("an xAI key still works when no challenge key is sent", async () => {
     });
     assert.equal(response.status, 200);
     assert.equal(app.calls[0]?.byok?.read(), undefined);
-    assert.equal(app.calls[0]?.challengeKey, undefined);
+    assert.equal(reusedKey, true);
+    assert.equal(challengeProvider, "xai");
+    assert.equal(challengeModel, "auto");
   } finally {
     await app.close();
   }

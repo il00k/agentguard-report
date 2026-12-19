@@ -51,6 +51,8 @@ export async function scanDirectory(input: {
   fixKey?: KeyLease;
   challengeProvider?: ChallengeProvider;
   challengeModel?: string;
+  grokModel?: string;
+  fixModel?: string;
   remediationTarget?: RemediationTarget;
   signal?: AbortSignal;
   onGrok?: (use: GrokUse) => void;
@@ -127,6 +129,7 @@ export async function scanDirectory(input: {
         timeoutMs: byok ? BYOK_CAPS.llmTimeoutMs : undefined,
         maxCalls: byok ? BYOK_CAPS.maxLlmCalls : undefined,
         signal: input.signal,
+        model: input.grokModel,
       });
       explanations = explained.byId;
       input.onGrok?.(explained.use);
@@ -176,6 +179,7 @@ export async function scanDirectory(input: {
       maxFindings: CHALLENGE_CAPS.maxFindings,
       signal: input.signal,
       repoDir: input.repoDir,
+      model: input.fixModel,
     });
     findings = patched.findings;
     input.onFix?.(patched.use);

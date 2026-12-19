@@ -85,10 +85,14 @@ export function byokCapSentence(caps: ByokCaps = BYOK_CAPS): string {
   return `A run stops at ${String(runSeconds)} seconds. The Grok call stops at ${String(llmSeconds)} seconds. The server sends at most ${String(caps.maxFindings)} findings in ${String(caps.maxLlmCalls)} Grok request. One address can start ${String(caps.maxRunsPerIp)} of these scans in ${String(hours)} hour.`;
 }
 
-export function byokCopy(caps: ByokCaps = BYOK_CAPS): { how: string; scope: string; wipe: string } {
+export function byokCopy(caps: ByokCaps = BYOK_CAPS, selfHostedMode = false): { how: string; scope: string; wipe: string } {
   return {
-    how: "Paste an xAI API key from the xAI console when you want Grok to write this scan. The field is optional. Leave it blank and the scan uses the server key when one is set, or the built-in explanation. A challenge key and a fix key are also optional, and they use the same acknowledgement.",
-    scope: "Each key lasts for this run only. The server uses the xAI key for this scan's Grok explanations, the challenge key for the false-positive review, and the fix key for candidate patches. The next scan does not receive them.",
+    how: selfHostedMode
+      ? "Paste a Grok Build or xAI API key when you want Grok to write this scan. The field is optional. Leave it blank and the scan uses the server key when one is set, or the built-in explanation. Self-hosted Docker can also send a challenge key and a fix key, and those use the same acknowledgement."
+      : "Paste a Grok Build or xAI API key when you want Grok to write this scan. Leave model selection on Auto. Grok picks the models under the hood. The field is optional. Leave it blank and the scan uses the server key when one is set, or the built-in explanation.",
+    scope: selfHostedMode
+      ? "Each key lasts for this run only. The server uses the Grok key for explanations, the challenge key for the false-positive review, and the fix key for candidate patches. The next scan does not receive them."
+      : "The key lasts for this run only. On Auto, the server uses that Grok key for explanations and for the advisory challenge pass. The next scan does not receive it.",
     wipe: `The server holds the key in memory for this run and drops that reference in a finally block when the run finishes, fails, or hits a cap. Our application does not write it to disk, the response, the HTML, or our own logs. We cannot control the logs of third-party hosting infrastructure. This browser does not put it in localStorage, sessionStorage, or cookies, and the field is cleared when the request is sent. ${byokCapSentence(caps)}`,
   };
 }

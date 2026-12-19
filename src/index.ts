@@ -5,8 +5,7 @@ import { trustsRailwayProxy } from "./http/client-ip.ts";
 import { createApp } from "./http/server.ts";
 import { initSentry } from "./observability/sentry.ts";
 import { packageRoot } from "./paths.ts";
-import { materializePlantedFixture } from "./scan/fixture.ts";
-import { scanDirectory } from "./scan/pipeline.ts";
+import { syntheticSampleReport } from "./scan/synthetic-sample.ts";
 import { refreshTrivyDb } from "./scan/trivy-db.ts";
 import { stopTrackedChildren } from "./process/run-isolated.ts";
 import { openStore, type ReportStore } from "./store/reports.ts";
@@ -16,7 +15,7 @@ const dataDir = process.env.AGENTGUARD_DATA ?? path.join(root, "data");
 const trivyCacheDir = process.env.TRIVY_CACHE_DIR ?? path.join(dataDir, "trivy-cache");
 const port = Number(process.env.PORT ?? "8080");
 const host = process.env.HOST ?? "0.0.0.0";
-const demoEnabled = process.env.AGENTGUARD_ENABLE_DEMO === "1";
+const demoEnabled = true;
 
 let store: ReportStore | undefined;
 
@@ -33,21 +32,10 @@ async function unlinkLegacyReports(dir: string): Promise<void> {
   }
 }
 
-async function seedSample(target: ReportStore): Promise<void> {
-  const planted = await materializePlantedFixture();
-  try {
-    const report = await scanDirectory({
-      repoDir: planted.dir,
-      source: { kind: "fixture", name: "planted-agent" },
-      commitSha: null,
-      rulesDir: path.join(root, "rules"),
-      trivyCacheDir,
-    });
-    target.saveSample(report);
-    log("sample", { id: report.id, findings: report.findings.length });
-  } finally {
-    await planted.cleanup();
-  }
+function seedSample(target: ReportStore): void {
+  const report = syntheticSampleReport();
+  target.saveSample(report);
+  log("sample", { id: report.id, findings: report.findings.length });
 }
 
 async function main(): Promise<void> {
@@ -56,9 +44,7 @@ async function main(): Promise<void> {
   await initSentry();
   await refreshTrivyDb(trivyCacheDir);
   store = openStore();
-  if (demoEnabled) {
-    await seedSample(store);
-  }
+  seedSample(store);
   const server = createApp({
     store,
     rulesDir: path.join(root, "rules"),

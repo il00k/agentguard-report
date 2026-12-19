@@ -129,6 +129,7 @@ export type ExplainOptions = {
   timeoutMs?: number;
   maxCalls?: number;
   signal?: AbortSignal;
+  model?: string;
 };
 
 export type ExplainOutcome = {
@@ -236,7 +237,13 @@ export async function explainFindings(
   const visitorKey = options.apiKey?.trim();
   const apiKey = byok ? visitorKey : serverKey;
   const secret = apiKey && apiKey.length > 0 ? apiKey : undefined;
-  const model = env.XAI_MODEL && env.XAI_MODEL.trim().length > 0 ? env.XAI_MODEL.trim() : "grok-4-fast";
+  const model = options.model && options.model.trim().length > 0
+    ? options.model.trim()
+    : env.XAI_MODEL && env.XAI_MODEL.trim().length > 0
+      ? env.XAI_MODEL.trim()
+      : env.AGENTGUARD_SELF_HOSTED === "1"
+        ? "grok-4-fast"
+        : "auto";
   const maxFindings = options.maxFindings ?? SERVER_MAX_FINDINGS;
   const timeoutMs = options.timeoutMs ?? SERVER_LLM_TIMEOUT_MS;
   const maxCalls = options.maxCalls ?? 1;

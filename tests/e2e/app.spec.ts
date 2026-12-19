@@ -68,7 +68,7 @@ async function storedReport(request: APIRequestContext): Promise<StoredReport> {
 
 async function openSample(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByRole("link", { name: "Open the sample report" }).click();
+  await page.getByRole("link", { name: "Open the sample report (fake example data)" }).click();
   await expect(page).toHaveURL(/\/report\/\.sample--planted-agent$/);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }
@@ -80,12 +80,13 @@ async function exerciseByok(page: Page): Promise<void> {
   await page.goto("/");
   const details = page.locator("#byok");
   await expect(details).toBeVisible();
-  await expect(page.getByLabel("xAI API key")).toBeHidden();
+  await expect(page.getByLabel("Grok Build / xAI API key")).toBeHidden();
   await details.locator("summary").click();
-  await expect(page.getByLabel("Challenge model")).toBeVisible();
-  await expect(page.getByLabel("Challenge model")).toHaveValue("openai");
-  await expect(page.getByLabel("Remediation target")).toHaveValue("claude-opus-5-5");
-  const field = page.getByLabel("xAI API key");
+  await expect(page.locator("#hosted-auto-note")).toBeVisible();
+  await expect(page.getByLabel("Challenge API key")).toBeHidden();
+  await expect(page.getByLabel("Fix API key")).toBeHidden();
+  await expect(page.locator("#challenge-provider")).toBeHidden();
+  const field = page.getByLabel("Grok Build / xAI API key");
   await expect(field).toBeVisible();
   await expect(field).toHaveAttribute("type", "password");
   await expect(field).toHaveAttribute("autocomplete", "off");
@@ -137,7 +138,8 @@ async function exerciseByok(page: Page): Promise<void> {
   expect(request.url()).not.toContain("apiKey");
   expect(request.postData() ?? "").not.toContain(VISITOR_KEY);
   expect(request.headers()["x-agentguard-xai-key"]).toBe(VISITOR_KEY);
-  expect(request.postData() ?? "").toContain("remediationTarget");
+  expect(request.postData() ?? "").not.toContain("challengeProvider");
+  expect(request.postData() ?? "").not.toContain("remediationTarget");
   const response = await responsePromise;
   expect(await response.text()).not.toContain(VISITOR_KEY);
   await expect(page.getByRole("alert")).toHaveText("Only https://github.com/owner/repo is accepted.");
@@ -218,7 +220,8 @@ test.describe("desktop", () => {
 
   test("the sample link opens the planted report", async ({ page }) => {
     await openSample(page);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("planted-agent");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("synthetic-example");
+    await expect(page.getByText("This sample uses fake synthetic example data for demonstration. It is not a scan of a real repository.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Clear", exact: true })).toHaveCount(0);
   });
 
@@ -386,12 +389,12 @@ test.describe("desktop", () => {
     await exerciseByok(page);
     await page.goto("/");
     await page.evaluate(`sessionStorage.setItem("agentguard-grok-note", ${JSON.stringify(byokRejectedNote())})`);
-    await page.getByRole("link", { name: "Open the sample report" }).click();
+    await page.getByRole("link", { name: "Open the sample report (fake example data)" }).click();
     await expect(page.getByText(byokRejectedNote())).toBeVisible();
     await expect.poll(() => page.evaluate("sessionStorage.getItem('agentguard-grok-note')")).toBeNull();
     await page.goto("/");
     await page.evaluate(`sessionStorage.setItem("agentguard-grok-note", ${JSON.stringify(VISITOR_KEY)})`);
-    await page.getByRole("link", { name: "Open the sample report" }).click();
+    await page.getByRole("link", { name: "Open the sample report (fake example data)" }).click();
     await expect(page.getByText(VISITOR_KEY)).toHaveCount(0);
     await expect.poll(() => page.evaluate("sessionStorage.getItem('agentguard-grok-note')")).toBeNull();
   });
@@ -401,11 +404,11 @@ test.describe("desktop", () => {
     const cards = page.locator("details.feature-card");
     await expect(cards).toHaveCount(4);
     await expect(page.locator("#feature-byok-paths")).toHaveJSProperty("open", false);
-    await expect(page.getByText("Path A. One Grok Build API key.")).toBeHidden();
+    await expect(page.getByText("Hosted mode.")).toBeHidden();
     await page.locator("#feature-byok-paths summary").click();
     await expect(page.locator("#feature-byok-paths")).toHaveJSProperty("open", true);
-    await expect(page.getByText("Path A. One Grok Build API key.")).toBeVisible();
-    await expect(page.getByText("Path B. Separate agent keys.")).toBeVisible();
+    await expect(page.getByText("Hosted mode.")).toBeVisible();
+    await expect(page.getByText("Self-hosted Docker mode.")).toBeVisible();
     await page.locator("#feature-stack summary").focus();
     await page.keyboard.press("Enter");
     await expect(page.locator("#feature-stack")).toHaveJSProperty("open", true);
@@ -413,7 +416,7 @@ test.describe("desktop", () => {
     await page.locator("#feature-switching summary").focus();
     await page.keyboard.press(" ");
     await expect(page.locator("#feature-switching")).toHaveJSProperty("open", true);
-    await expect(page.locator("#feature-switching")).toContainText("Challenge model");
+    await expect(page.locator("#feature-switching")).toContainText("leave model selection on Auto");
     await page.locator("#feature-checks summary").click();
     await expect(page.getByText("cfgaudit reads agent configs and skills.")).toBeVisible();
     await page.locator("#feature-byok-paths summary").click();
@@ -494,7 +497,7 @@ test.describe("mobile", () => {
     const howBox = await page.locator("#how").boundingBox();
     expect((byokBox?.y ?? 0) < (howBox?.y ?? 0)).toBe(true);
     await page.locator("#feature-byok-paths summary").click();
-    await expect(page.getByText("Path A. One Grok Build API key.")).toBeVisible();
+    await expect(page.getByText("Hosted mode.")).toBeVisible();
     await page.locator("#feature-checks summary").click();
     await expect(page.getByText("shellcheck checks shell scripts.")).toBeVisible();
     const steps = page.locator("#scan-flow .scan-flow > li");
@@ -517,5 +520,28 @@ test.describe("mobile", () => {
 
   test("bring your own key fits the mobile scan form", async ({ page }) => {
     await exerciseByok(page);
+  });
+
+  test("self-hosted health reveals model ID fields", async ({ page }) => {
+    await page.route("**/api/health", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          demoEnabled: true,
+          selfHosted: true,
+          models: { grok: "grok-4-fast", challengeProvider: "openai", challengeModel: "gpt-6.2-sol", fixModel: "claude-opus-5-5" },
+        }),
+      });
+    });
+    await page.goto("/");
+    await page.locator("#byok summary").click();
+    await expect(page.getByLabel("Grok model ID")).toBeVisible();
+    await expect(page.getByLabel("Challenge model ID")).toBeVisible();
+    await expect(page.getByLabel("Fix model ID")).toBeVisible();
+    await expect(page.getByLabel("Challenge API key")).toBeVisible();
+    await page.getByLabel("Challenge model ID").fill("future-challenge-model");
+    await expect(page.getByLabel("Challenge model ID")).toHaveValue("future-challenge-model");
   });
 });

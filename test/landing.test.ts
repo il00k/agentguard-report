@@ -19,13 +19,17 @@ test("the scan form keeps Bring your own keys above the feature cards", () => {
   assert.equal(how < cards, true);
   assert.match(landing, /<summary>Bring your own keys<\/summary>/);
   assert.match(landing, /id="xai-key"/);
-  assert.match(landing, /id="challenge-key"/);
-  assert.match(landing, /id="fix-key"/);
+  assert.match(landing, /Grok Build \/ xAI API key/);
+  assert.match(landing, /Keep model selection on Auto/);
+  assert.match(landing, /id="self-hosted-models"/);
+  assert.match(landing, /id="challenge-model"/);
+  assert.match(landing, /fake example data/);
 });
 
-test("the landing page explains both key paths, the stack, role switching, and the six engines", () => {
-  assert.match(landing, /Two ways to bring keys/);
-  assert.match(landing, /Grok Build API key/);
+test("the landing page explains hosted Auto, self-hosted model IDs, the stack, and the six engines", () => {
+  assert.match(landing, /Hosted Auto and self-hosted models/);
+  assert.match(landing, /Grok Build \/ xAI API key/);
+  assert.match(landing, /AGENTGUARD_SELF_HOSTED=1/);
   assert.match(landing, /GPT-6.2 Sol/);
   assert.match(landing, /Gemini 4/);
   assert.match(landing, /Claude Opus 5.5/);

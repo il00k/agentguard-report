@@ -1,7 +1,7 @@
 export const CHALLENGE_HEADER = "x-agentguard-challenge-key";
 export const FIX_HEADER = "x-agentguard-fix-key";
 
-export const CHALLENGE_PROVIDERS = ["openai", "gemini"] as const;
+export const CHALLENGE_PROVIDERS = ["openai", "gemini", "xai"] as const;
 export type ChallengeProvider = (typeof CHALLENGE_PROVIDERS)[number];
 
 export const REMEDIATION_TARGETS = ["claude-opus-5-5", "codex"] as const;

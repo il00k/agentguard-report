@@ -1,4 +1,4 @@
-import { BYOK_HEADER, byokConfirmMessage, byokCopy, isByokNote } from "../src/domain/byok.ts";
+import { BYOK_CAPS, BYOK_HEADER, byokConfirmMessage, byokCopy, isByokNote } from "../src/domain/byok.ts";
 import {
   CHALLENGE_HEADER,
   FIX_HEADER,
@@ -178,6 +178,37 @@ function fieldValue(selector: string): string {
   return field instanceof HTMLInputElement ? field.value.trim() : "";
 }
 
+type HealthInfo = {
+  demoEnabled: boolean;
+  selfHosted: boolean;
+  models?: { grok?: string; challengeProvider?: string; challengeModel?: string; fixModel?: string };
+};
+
+async function readHealth(): Promise<HealthInfo> {
+  try {
+    const response = await fetch("/api/health");
+    const body: unknown = await response.json();
+    if (!isRecord(body)) {
+      return { demoEnabled: true, selfHosted: false };
+    }
+    const models = isRecord(body.models) ? body.models : undefined;
+    return {
+      demoEnabled: body.demoEnabled !== false,
+      selfHosted: body.selfHosted === true,
+      models: models
+        ? {
+            grok: typeof models.grok === "string" ? models.grok : undefined,
+            challengeProvider: typeof models.challengeProvider === "string" ? models.challengeProvider : undefined,
+            challengeModel: typeof models.challengeModel === "string" ? models.challengeModel : undefined,
+            fixModel: typeof models.fixModel === "string" ? models.fixModel : undefined,
+          }
+        : undefined,
+    };
+  } catch {
+    return { demoEnabled: true, selfHosted: false };
+  }
+}
+
 function wipeFields(): void {
   for (const selector of ["#xai-key", "#challenge-key", "#fix-key"]) {
     const field = document.querySelector(selector);
@@ -192,23 +223,16 @@ function selectedValue(selector: string): string {
   return field instanceof HTMLSelectElement ? field.value : "";
 }
 
-async function revealSampleLinks(): Promise<void> {
-  try {
-    const response = await fetch("/api/health");
-    const body: unknown = await response.json();
-    if (!isRecord(body) || body.demoEnabled !== true) {
-      return;
+async function revealSampleLinks(): Promise<HealthInfo> {
+  const health = await readHealth();
+  const links = document.querySelectorAll("[data-sample-link]");
+  for (let index = 0; index < links.length; index += 1) {
+    const node = links.item(index);
+    if (node instanceof HTMLElement) {
+      node.hidden = !health.demoEnabled;
     }
-    const links = document.querySelectorAll("[data-sample-link]");
-    for (let index = 0; index < links.length; index += 1) {
-      const node = links.item(index);
-      if (node instanceof HTMLElement) {
-        node.hidden = false;
-      }
-    }
-  } catch {
-    // Sample links stay hidden when health is unavailable.
   }
+  return health;
 }
 
 function dropSessionState(): void {
@@ -248,8 +272,8 @@ async function deleteOwnedReport(id: string): Promise<boolean> {
   }
 }
 
-function wireByok(): void {
-  const copy = byokCopy();
+function wireByok(selfHostedMode: boolean, models?: HealthInfo["models"]): void {
+  const copy = byokCopy(BYOK_CAPS, selfHostedMode);
   const how = document.querySelector("#byok-how");
   const scope = document.querySelector("#byok-scope");
   const wipe = document.querySelector("#byok-wipe");
@@ -262,10 +286,38 @@ function wireByok(): void {
   if (wipe instanceof HTMLElement) {
     wipe.textContent = copy.wipe;
   }
+  const hostedNote = document.querySelector("#hosted-auto-note");
+  const selfHostedPanel = document.querySelector("#self-hosted-models");
+  if (hostedNote instanceof HTMLElement) {
+    hostedNote.hidden = selfHostedMode;
+  }
+  if (selfHostedPanel instanceof HTMLElement) {
+    selfHostedPanel.hidden = !selfHostedMode;
+  }
+  if (selfHostedMode && models) {
+    const grokModel = document.querySelector("#grok-model");
+    const challengeModel = document.querySelector("#challenge-model");
+    const fixModel = document.querySelector("#fix-model");
+    const provider = document.querySelector("#challenge-provider");
+    if (grokModel instanceof HTMLInputElement && models.grok) {
+      grokModel.value = models.grok;
+    }
+    if (challengeModel instanceof HTMLInputElement && models.challengeModel) {
+      challengeModel.value = models.challengeModel;
+    }
+    if (fixModel instanceof HTMLInputElement && models.fixModel) {
+      fixModel.value = models.fixModel;
+    }
+    if (provider instanceof HTMLSelectElement && models.challengeProvider) {
+      provider.value = models.challengeProvider;
+    }
+  }
   clearField("#byok-clear", "#xai-key");
   clearField("#challenge-clear", "#challenge-key");
   clearField("#fix-clear", "#fix-key");
 }
+
+let selfHostedMode = false;
 
 function wireScanClear(): void {
   const clear = document.querySelector("#scan-clear");
@@ -348,6 +400,9 @@ function wireForm(): void {
         url: string;
         byokRiskAccepted?: boolean;
         challengeProvider?: string;
+        challengeModel?: string;
+        grokModel?: string;
+        fixModel?: string;
         remediationTarget?: string;
       } = { url: input.value };
       try {
@@ -368,11 +423,28 @@ function wireForm(): void {
           headers[FIX_HEADER] = fix;
           secrets.push(fix);
         }
-        const keysPanel = document.querySelector("#byok");
-        const target = selectedValue("#remediation-target");
-        const panelOpen = keysPanel instanceof HTMLDetailsElement && keysPanel.open;
-        if ((panelOpen || fix.length > 0) && (target === "claude-opus-5-5" || target === "codex")) {
-          payload.remediationTarget = target;
+        if (selfHostedMode) {
+          const grokModel = fieldValue("#grok-model");
+          const challengeModel = fieldValue("#challenge-model");
+          const fixModel = fieldValue("#fix-model");
+          if (grokModel.length > 0) {
+            payload.grokModel = grokModel;
+          }
+          if (challenge.length > 0) {
+            payload.challengeProvider = selectedValue("#challenge-provider") || "openai";
+          }
+          if (challengeModel.length > 0) {
+            payload.challengeModel = challengeModel;
+          }
+          if (fixModel.length > 0) {
+            payload.fixModel = fixModel;
+          }
+          const keysPanel = document.querySelector("#byok");
+          const target = selectedValue("#remediation-target");
+          const panelOpen = keysPanel instanceof HTMLDetailsElement && keysPanel.open;
+          if ((panelOpen || fix.length > 0) && (target === "claude-opus-5-5" || target === "codex")) {
+            payload.remediationTarget = target;
+          }
         }
         if (secrets.length > 0) {
           payload.byokRiskAccepted = true;
@@ -470,6 +542,9 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
 
   const action = el("section", "action");
   const intro = el("div");
+  if (report.source.kind === "fixture" || report.id === SAMPLE_REPORT_ID) {
+    intro.append(el("p", "sample-banner", "This sample uses fake synthetic example data for demonstration. It is not a scan of a real repository."));
+  }
   intro.append(el("h1", undefined, label));
   intro.append(el("p", undefined, actionLine(report)));
   const reviewSummary = el("p", "review-summary");
@@ -815,11 +890,13 @@ async function loadReport(): Promise<void> {
   }
 }
 
-void revealSampleLinks();
-if (window.location.pathname === "/") {
-  wireByok();
-  wireForm();
-  wireScanClear();
-} else if (window.location.pathname.startsWith("/report/")) {
-  void loadReport();
-}
+void revealSampleLinks().then((health) => {
+  selfHostedMode = health.selfHosted;
+  if (window.location.pathname === "/") {
+    wireByok(health.selfHosted, health.models);
+    wireForm();
+    wireScanClear();
+  } else if (window.location.pathname.startsWith("/report/")) {
+    void loadReport();
+  }
+});
