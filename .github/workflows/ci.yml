@@ -24,7 +24,7 @@ jobs:
       - name: Install and test
         run: |
           corepack enable
-          corepack prepare pnpm@10.33.4 --activate
+          corepack prepare pnpm@10.34.10 --activate
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm lint
@@ -51,7 +51,7 @@ jobs:
       - name: Run fixture scans
         run: |
           corepack enable
-          corepack prepare pnpm@10.33.4 --activate
+          corepack prepare pnpm@10.34.10 --activate
           pnpm install --frozen-lockfile
           mkdir -p data/trivy-cache
           trivy fs --download-db-only --cache-dir data/trivy-cache
@@ -78,7 +78,7 @@ jobs:
       - name: Install dependencies and browsers
         run: |
           corepack enable
-          corepack prepare pnpm@10.33.4 --activate
+          corepack prepare pnpm@10.34.10 --activate
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
       - name: Cache the Trivy database
