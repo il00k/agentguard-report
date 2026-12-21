@@ -17,7 +17,7 @@ RUN chmod +x /tmp/install-grok-cli.sh \
   && rm /tmp/install-grok-cli.sh
 
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
+RUN corepack enable && corepack prepare pnpm@10.34.10 --activate
 
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
