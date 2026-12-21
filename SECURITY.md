@@ -8,13 +8,13 @@ We will confirm receipt and work on a fix in public once the report is specific 
 
 ## Dependency updates
 
-Mend Renovate manages dependency updates for this repository. The hosted app runs in Interactive mode. [`renovate.json`](renovate.json) enables the Dependency Dashboard issue, which lists pending, open, and closed updates.
+GitHub Dependabot manages dependency updates for this repository. [`.github/dependabot.yml`](.github/dependabot.yml) sets a weekly check for npm packages, GitHub Actions, and Docker base images. Each of the three can have up to 5 open version-update pull requests.
 
-Renovate waits 5 days after a release before it proposes that version. The wait is `minimumReleaseAge` in `renovate.json`. A release younger than 5 days stays pending on the Dependency Dashboard.
+Dependabot waits 7 days after a release before it proposes that version. The wait is `cooldown.default-days` in `.github/dependabot.yml`. The cooldown applies to version updates only. Dependabot security updates do not wait.
 
-Non-major updates are grouped. Production `dependencies`, development `devDependencies`, GitHub Actions, and the `Dockerfile` and `Dockerfile.local` base images each get one grouped pull request. Major updates stay ungrouped so a breaking change is reviewed on its own.
+Non-major updates are grouped. Production `dependencies`, development `devDependencies`, GitHub Actions, and the `Dockerfile` and `Dockerfile.local` base images each get one grouped pull request. Major updates stay ungrouped so a breaking change is reviewed on its own. The `github/codeql-action` steps are the exception. They have their own group, which includes major updates, so every step stays on one SHA.
 
-GitHub Actions stay pinned to full commit SHAs. Each pin carries a version comment, such as `# v4.4.0`, so Renovate can tell which release the SHA belongs to. `helpers:pinGitHubActionDigests` keeps that pin when Renovate updates an action, so `zizmor` still accepts the workflow.
+GitHub Actions stay pinned to full commit SHAs. Each pin carries a version comment on the same line, such as `# v4.4.0`. Dependabot updates the SHA and the comment together, so `zizmor` still accepts the workflow.
 
 ## What the server accepts
 
