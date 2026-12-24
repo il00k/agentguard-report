@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { redactText } from "../src/boundary/redact.ts";
 import { explanationsFromModel, fallbackExplanation } from "../src/domain/explain.ts";
 import { emptyHints, type RawFinding } from "../src/domain/model.ts";
 import { normalizeFindings } from "../src/domain/normalize.ts";
@@ -23,6 +24,26 @@ function raw(overrides: Partial<RawFinding>): RawFinding {
     ...overrides,
   };
 }
+
+test("generic secret assignments are masked and non-secrets stay unchanged", () => {
+  const samples = [
+    'password = "supersecret"',
+    "password: \"supersecret\"",
+    'password => "supersecret"',
+    '{"api_key":"supersecret"}',
+    "API_KEY=supersecret",
+    "   12  export DB_PASSWORD=supersecret",
+  ];
+  for (const sample of samples) {
+    const once = redactText(sample);
+    assert.equal(once.includes("supersecret"), false, sample);
+    assert.match(once, /\[redacted\]/);
+    assert.equal(redactText(once), once);
+  }
+  assert.equal(redactText("token = getToken(request)"), "token = getToken(request)");
+  assert.equal(redactText('integrity: "sha512-abcdef"'), 'integrity: "sha512-abcdef"');
+  assert.equal(redactText("API_KEY=$FROM_ENV"), "API_KEY=$FROM_ENV");
+});
 
 test("tags a non-AI finding with OWASP Top 10 and leaves LLM/MCP empty", () => {
   const tags = tagFinding(raw({ engine: "shellcheck", ruleId: "SC2086", hints: emptyHints() }));

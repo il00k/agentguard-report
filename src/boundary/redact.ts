@@ -6,11 +6,16 @@ const PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 
+const QUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(["'])(?:\\.|(?!\2)[^\\\r\n]){8,}\2/gi;
+const ENV = /^(\s*(?:\d+\s+)?(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY)[A-Z0-9_]*=)(?!["'$])\S{8,}/gm;
+
 export function redactText(value: string): string {
   let next = value;
   for (const pattern of PATTERNS) {
     next = next.replace(pattern, "[redacted]");
   }
+  next = next.replace(QUOTED, "$1$2[redacted]$2");
+  next = next.replace(ENV, "$1[redacted]");
   return next;
 }
 

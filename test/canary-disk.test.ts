@@ -6,7 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { BYOK_HEADER, byokRejectedNote } from "../src/domain/byok.ts";
+import { redactText } from "../src/boundary/redact.ts";
+import { readSnippet } from "../src/boundary/snippet.ts";
+import { challengeFindings } from "../src/domain/challenge.ts";
 import { explainFindings, type ExplainInput } from "../src/domain/explain.ts";
+import { reportToPdf } from "../src/domain/pdf-export.ts";
+import { reportToSarif } from "../src/domain/sarif-export.ts";
 import { reportIdFor, type Report } from "../src/domain/model.ts";
 import { createApp, resetInflight, type AppDeps } from "../src/http/server.ts";
 import { packageRoot } from "../src/paths.ts";
@@ -140,6 +145,76 @@ function grokOk(): typeof fetch {
       choices: [{ message: { content: JSON.stringify({ items: [{ id: "one", impact: "Impact.", fix: "Fix." }] }) } }],
     });
 }
+
+test("a planted generic password never appears in model requests or report exports", async () => {
+  const password = "planted-generic-password-9f3a";
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-secret-"));
+  fs.writeFileSync(path.join(repo, "settings.py"), `password = "${password}"\n`);
+  const snippet = readSnippet(repo, "settings.py", 1, 1);
+  assert.equal(snippet.includes(password), false);
+  const seen: string[] = [];
+  const input = { ...finding(), snippet, message: `password = "${password}"`, path: "settings.py", startLine: 1 };
+  await explainFindings([input], {}, async (_url, init) => {
+    seen.push(String(init?.body ?? ""));
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ items: [{ id: "one", impact: "Impact.", fix: "Fix." }] }) } }] });
+  }, { byok: true, apiKey: "explain-key-0001", timeoutMs: 5_000, maxCalls: 1 });
+  await challengeFindings([{
+    id: "one",
+    engines: ["opengrep"],
+    rules: ["agentguard.python-eval"],
+    title: "secret",
+    message: input.message,
+    severity: "high",
+    path: "settings.py",
+    startLine: 1,
+    endLine: 1,
+    snippet,
+    owasp: input.owasp,
+    explanation: { source: "fallback", impact: "Impact.", fix: "Fix." },
+    signal: "high-signal",
+  }], async (_url, init) => {
+    seen.push(String(init?.body ?? ""));
+    return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
+  }, { apiKey: "challenge-key-0001", provider: "openai" });
+  const report: Report = {
+    version: 1,
+    id: reportIdFor("octocat", "hello-world") ?? (() => { throw new Error("report id"); })(),
+    source: { kind: "github", url: REPO_URL, owner: "octocat", repo: "hello-world" },
+    commitSha: null,
+    scannedAt: "2026-12-17T00:00:00.000Z",
+    risk: { score: 10, label: "high", counts: { critical: 0, high: 1, medium: 0, low: 0, info: 0 } },
+    engines: {
+      cfgaudit: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+      zizmor: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+      actionlint: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+      opengrep: { state: "ok", detail: "opengrep", durationMs: 1, findingCount: 1 },
+      trivy: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+      shellcheck: { state: "skipped", detail: "missing", durationMs: 0, findingCount: 0 },
+    },
+    findings: [{
+      id: "one",
+      engines: ["opengrep"],
+      rules: ["agentguard.python-eval"],
+      title: "secret",
+      message: redactText(input.message),
+      severity: "high",
+      path: "settings.py",
+      startLine: 1,
+      endLine: 1,
+      snippet,
+      owasp: input.owasp,
+      explanation: { source: "fallback", impact: "Impact.", fix: "Fix." },
+      signal: "high-signal",
+    }],
+    omittedFindings: 0,
+  };
+  const pdf = await reportToPdf(report);
+  const exported = [JSON.stringify(report), JSON.stringify(reportToSarif(report)), pdf.toString("latin1"), ...seen];
+  for (const body of exported) {
+    assert.equal(body.includes(password), false);
+  }
+  fs.rmSync(repo, { recursive: true, force: true });
+});
 
 test("a canary key is absent from disk, logs, responses, and HTML after success, 401, timeout, and disconnect", { timeout: 60_000 }, async () => {
   resetInflight();

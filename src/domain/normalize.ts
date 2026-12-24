@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { redactText } from "../boundary/redact.ts";
 import { readSnippet } from "../boundary/snippet.ts";
 import {
   ENGINE_IDS,
@@ -179,8 +180,8 @@ function draftFrom(raw: RawFinding, key: string, owasp: OwaspTags, severity: Sev
     id: createHash("sha256").update(key).digest("hex").slice(0, 16),
     engines: [raw.engine],
     rules: [raw.ruleId],
-    title: clip(raw.title, 180),
-    message: clip(raw.message, 700),
+    title: clip(redactText(raw.title), 180),
+    message: clip(redactText(raw.message), 700),
     severity,
     path: raw.path,
     startLine: raw.startLine,
