@@ -31,6 +31,12 @@ rules:
       - pattern: yaml.load(...)
       - pattern-not: yaml.load(..., Loader=yaml.SafeLoader)
       - pattern-not: yaml.load(..., Loader=SafeLoader)
+      - pattern-not: yaml.load(..., Loader=yaml.CSafeLoader)
+      - pattern-not: yaml.load(..., Loader=CSafeLoader)
+      - pattern-not: yaml.load(..., yaml.SafeLoader)
+      - pattern-not: yaml.load(..., SafeLoader)
+      - pattern-not: yaml.load(..., yaml.CSafeLoader)
+      - pattern-not: yaml.load(..., CSafeLoader)
 
   - id: agentguard.python-path-open
     languages: [python]
@@ -43,8 +49,12 @@ rules:
       cwe: "CWE-22"
       fix: "Resolve the path and refuse any result outside the allowed directory."
     pattern-either:
-      - pattern: open(os.path.join($ROOT, $USER), ...)
-      - pattern: open(os.path.join($ROOT, $USER))
+      - patterns:
+          - pattern: open(os.path.join(..., $USER), ...)
+          - pattern-not: open(os.path.join(..., "..."), ...)
+      - patterns:
+          - pattern: open(os.path.join(..., $USER))
+          - pattern-not: open(os.path.join(..., "..."))
 
   - id: agentguard.python-ssrf-urlopen
     languages: [python]
@@ -103,4 +113,4 @@ rules:
       confidence: MEDIUM
       cwe: "CWE-798"
       fix: "Load the secret from the environment or a secret manager. Rotate any value that was committed."
-    pattern-regex: "(?i)(password|secret|api[_-]?key|token)\\s*=\\s*['\\\"][^'\\\"]{8,}['\\\"]"
+    pattern-regex: "(?i)(password|secret|api[_-]?key|token)['\"]?\\s*=\\s*(['\"])[^'\"\\s]{8,}\\2"

@@ -11,7 +11,9 @@ rules:
       confidence: HIGH
       cwe: "CWE-89"
       fix: "Pass bound parameters, for example where(\"name = ?\", name) or where(name: name)."
-    pattern: $RECV.where("...#{...}...")
+    pattern-either:
+      - pattern: $RECV.where("...#{...}...", ...)
+      - pattern: $RECV.where("..." + $X, ...)
 
   - id: agentguard.ruby-find-by-sql
     languages: [ruby]
@@ -53,7 +55,7 @@ rules:
       cwe: "CWE-78"
       fix: "Call system with separate arguments, or use Open3.capture with an argument array."
     pattern-either:
-      - pattern: system("...#{...}...")
+      - pattern: system("...#{...}...", ...)
       - pattern: system($CMD + $X)
       - pattern: Kernel.system("...#{...}...")
 
@@ -83,7 +85,9 @@ rules:
       confidence: HIGH
       cwe: "CWE-78"
       fix: "Replace backticks with Open3 and an argument array. Do not interpolate request data into a shell string."
-    pattern-regex: '`[^`]*#\{[^}]+\}[^`]*`'
+    pattern-either:
+      - pattern: "`...#{$X}...`"
+      - pattern: "%x(...#{$X}...)"
 
   - id: agentguard.ruby-open3
     languages: [ruby]
@@ -110,7 +114,9 @@ rules:
       confidence: HIGH
       cwe: "CWE-79"
       fix: "Leave the value untrusted and let the template escape it. Sanitize with a documented allowlist only when HTML is required."
-    pattern: $X.html_safe
+    patterns:
+      - pattern: $X.html_safe
+      - pattern-not-regex: '\A(''[^'']*''|"[^"#]*")\.html_safe'
 
   - id: agentguard.ruby-raw
     languages: [ruby]
@@ -214,7 +220,7 @@ rules:
       cwe: "CWE-601"
       fix: "Redirect only to paths you constructed. Allowlist hosts if an external URL is required."
     pattern-either:
-      - pattern: redirect_to params[$KEY]
+      - pattern: redirect_to params[$KEY], ...
       - pattern: redirect_to params[...]
 
   - id: agentguard.ruby-ssrf
@@ -248,7 +254,7 @@ rules:
       confidence: MEDIUM
       cwe: "CWE-798"
       fix: "Load the secret from the environment or a secret manager. Rotate any value that was committed."
-    pattern-regex: "(?i)(password|secret|api[_-]?key|token)\\s*[:=]\\s*['\\\"][^'\\\"]{8,}['\\\"]"
+    pattern-regex: "(?i)(password|secret|api[_-]?key|token)['\"]?\\s*[:=]\\s*(['\"])[^'\"\\s]{8,}\\2"
 
   - id: agentguard.ruby-session-secret
     languages: [ruby]
@@ -273,5 +279,7 @@ rules:
       cwe: "CWE-352"
       fix: "Keep protect_from_forgery on. Exempt a webhook only after verifying its signature."
     pattern-either:
-      - pattern: "skip_before_action :verify_authenticity_token"
+      - pattern: "skip_before_action :verify_authenticity_token, ..."
+      - pattern: "skip_before_filter :verify_authenticity_token, ..."
+      - pattern: skip_forgery_protection(...)
       - pattern: skip_forgery_protection

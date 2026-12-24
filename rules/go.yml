@@ -28,8 +28,12 @@ rules:
       cwe: "CWE-78"
       fix: "Call a fixed executable with separate arguments. Do not pass request data through a shell."
     pattern-either:
-      - pattern: exec.Command("bash", "-c", $CMD, ...)
-      - pattern: exec.Command("sh", "-c", $CMD, ...)
+      - patterns:
+          - pattern: exec.Command("bash", "-c", $CMD, ...)
+          - pattern-not: exec.Command("bash", "-c", "...", ...)
+      - patterns:
+          - pattern: exec.Command("sh", "-c", $CMD, ...)
+          - pattern-not: exec.Command("sh", "-c", "...", ...)
       - patterns:
           - pattern: exec.Command($BIN, ...)
           - pattern-not: exec.Command("...", ...)
@@ -49,11 +53,26 @@ rules:
           - pattern: http.Get($URL)
           - pattern-not: http.Get("...")
       - patterns:
+          - pattern: http.Head($URL)
+          - pattern-not: http.Head("...")
+      - patterns:
           - pattern: http.Post($URL, ...)
           - pattern-not: http.Post("...", ...)
       - patterns:
+          - pattern: http.DefaultClient.Get($URL)
+          - pattern-not: http.DefaultClient.Get("...")
+      - patterns:
           - pattern: $CLIENT.Get($URL)
           - pattern-not: $CLIENT.Get("...")
+          - pattern-either:
+              - pattern-inside: |
+                  $CLIENT := &http.Client{...}
+                  ...
+              - pattern-inside: |
+                  $CLIENT := http.Client{...}
+                  ...
+              - pattern-inside: |
+                  func $F(..., $CLIENT *http.Client, ...) { ... }
 
   - id: agentguard.go-path-join
     languages: [go]
@@ -66,9 +85,15 @@ rules:
       cwe: "CWE-22"
       fix: "Clean the path and refuse any result outside the allowed directory."
     pattern-either:
-      - pattern: os.Open(filepath.Join($ROOT, $USER))
-      - pattern: os.ReadFile(filepath.Join($ROOT, $USER))
-      - pattern: ioutil.ReadFile(filepath.Join($ROOT, $USER))
+      - patterns:
+          - pattern: os.Open(filepath.Join(..., $USER))
+          - pattern-not: os.Open(filepath.Join(..., "..."))
+      - patterns:
+          - pattern: os.ReadFile(filepath.Join(..., $USER))
+          - pattern-not: os.ReadFile(filepath.Join(..., "..."))
+      - patterns:
+          - pattern: ioutil.ReadFile(filepath.Join(..., $USER))
+          - pattern-not: ioutil.ReadFile(filepath.Join(..., "..."))
 
   - id: agentguard.go-md5
     languages: [go]
@@ -130,4 +155,4 @@ rules:
       confidence: MEDIUM
       cwe: "CWE-798"
       fix: "Load the secret from the environment or a secret manager. Rotate any value that was committed."
-    pattern-regex: "(?i)(password|secret|api[_-]?key|token)\\s*[:=]\\s*\"[^\"]{8,}\""
+    pattern-regex: "(?i)(password|secret|api[_-]?key|token)['\"]?\\s*[:=]\\s*(['\"])[^'\"\\s]{8,}\\2"

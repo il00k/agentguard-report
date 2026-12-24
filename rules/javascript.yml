@@ -55,10 +55,18 @@ rules:
       cwe: "CWE-22"
       fix: "Resolve the path, then refuse any result that is outside the allowed directory."
     pattern-either:
-      - pattern: fs.readFile(path.join($ROOT, $USER), ...)
-      - pattern: fs.readFileSync(path.join($ROOT, $USER), ...)
-      - pattern: fs.promises.readFile(path.join($ROOT, $USER), ...)
-      - pattern: readFile(path.join($ROOT, $USER), ...)
+      - patterns:
+          - pattern: fs.readFile(path.join(..., $USER), ...)
+          - pattern-not: fs.readFile(path.join(..., "..."), ...)
+      - patterns:
+          - pattern: fs.readFileSync(path.join(..., $USER), ...)
+          - pattern-not: fs.readFileSync(path.join(..., "..."), ...)
+      - patterns:
+          - pattern: fs.promises.readFile(path.join(..., $USER), ...)
+          - pattern-not: fs.promises.readFile(path.join(..., "..."), ...)
+      - patterns:
+          - pattern: readFile(path.join(..., $USER), ...)
+          - pattern-not: readFile(path.join(..., "..."), ...)
 
   - id: agentguard.js-prototype-pollution
     languages: [javascript, typescript]
@@ -114,7 +122,7 @@ rules:
       confidence: MEDIUM
       cwe: "CWE-798"
       fix: "Load the secret from the environment or a secret manager. Rotate any value that was committed."
-    pattern-regex: "(?i)(password|secret|api[_-]?key|token)\\s*[:=]\\s*['\\\"][^'\\\"]{8,}['\\\"]"
+    pattern-regex: "(?i)(password|secret|api[_-]?key|token)['\"]?\\s*[:=]\\s*(['\"])[^'\"\\s]{8,}\\2"
 
   - id: agentguard.js-jquery
     languages: [javascript, typescript]
