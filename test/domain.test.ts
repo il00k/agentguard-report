@@ -109,6 +109,27 @@ test("redaction keeps code punctuation and interpolations without hiding literal
   }
 });
 
+test("redaction keeps colon, template, and Go code values visible", () => {
+  const kept = [
+    "apiKey: process.env.API_KEY",
+    "password: params[:password]",
+    "password = `${getToken()}`",
+    "password = `${user[0].password}`",
+    "token := os.Getenv(\"TOKEN\")",
+    "token:=process.env.API_TOKEN",
+  ];
+  for (const sample of kept) {
+    assert.equal(redactText(sample), sample, sample);
+  }
+  for (const sample of ["password := \"supersecret\"", "password := supersecret", "password:=supersecret"]) {
+    const once = redactText(sample);
+    assert.equal(once.includes("supersecret"), false, sample);
+    assert.match(once, /\[redacted\]/);
+  }
+  assert.equal(redactText("password: hunter2(abc)").includes("hunter2(abc)"), false);
+  assert.equal(redactText("password: correct.horse.battery").includes("correct.horse.battery"), false);
+});
+
 test("ENV redaction stays linear on a 1 MB keyword line", () => {
   const line = "SECRET".repeat(Math.ceil(1_000_000 / 6)).slice(0, 1_000_000);
   const started = Date.now();

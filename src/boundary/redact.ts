@@ -6,8 +6,8 @@ const PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 
-const QUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(["'])((?:\\.|(?!\2)[^\\\r\n]){8,})\2/gi;
-const UNQUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(?!["'$[]|\[redacted\])(?!(?:true|false|null|none|nil|undefined|changeme|placeholder|example|dummy)\b)[^\s"'#]{8,}/gi;
+const QUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|:=|[:=])\s*)(["'])((?:\\.|(?!\2)[^\\\r\n]){8,})\2/gi;
+const UNQUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|:=|[:=])\s*)(?!["'$[]|\[redacted\])(?!(?:true|false|null|none|nil|undefined|changeme|placeholder|example|dummy)\b)[^\s"'#]{8,}/gi;
 const ENV_ASSIGN = /^(\s*(?:\d+\s+)?(?:export\s+)?)([A-Z_][A-Z0-9_]{0,127})=(?!["'$])(\S{8,})/gm;
 const ENV_KEY = /SECRET|TOKEN|PASSWORD|API_KEY/;
 const MEMBER_ACCESS = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
@@ -23,13 +23,17 @@ function quotedLooksDynamic(value: string, quote: string): boolean {
 }
 
 function unquotedLooksLikeCode(value: string, prefix: string): boolean {
-  if (!/(?:=>|=)\s*$/.test(prefix)) {
-    return false;
-  }
-  if (CODE_ROOT.test(value) || /^[A-Za-z_][\w.]*\[[^\]]+\]/.test(value) || /^[A-Za-z_][\w.]*\(/.test(value)) {
+  if (value.includes("${")) {
     return true;
   }
-  return MEMBER_ACCESS.test(value) && value.split(".").some((part) => /^[A-Z][A-Z0-9_]*$/.test(part));
+  const codeAssignment = /(?:=>|:=|=)\s*$/.test(prefix);
+  if (CODE_ROOT.test(value) || (MEMBER_ACCESS.test(value) && value.split(".").some((part) => /^[A-Z][A-Z0-9_]*$/.test(part)))) {
+    return true;
+  }
+  if (!codeAssignment) {
+    return false;
+  }
+  return /^[A-Za-z_][\w.]*\[[^\]]+\]/.test(value) || /^[A-Za-z_][\w.]*\(/.test(value);
 }
 
 export function redactText(value: string): string {
