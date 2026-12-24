@@ -361,6 +361,28 @@ test("AI-agent file findings receive LLM and MCP tags even without rule hints", 
   }));
   assert.deepEqual(plain.llm, []);
   assert.deepEqual(plain.mcp, []);
+  const instructions = tagFinding(raw({
+    engine: "trivy",
+    ruleId: "DS-0002",
+    title: "setup instructions",
+    message: "The install instructions run the container as root.",
+    path: "AGENTS.md",
+    hints: emptyHints(),
+  }));
+  assert.equal(instructions.llm.some((tag) => tag.includes("LLM01")), false);
+  assert.equal(instructions.mcp.some((tag) => tag.includes("MCP06")), false);
+  assert.ok(instructions.llm.length > 0);
+  assert.ok(instructions.mcp.length > 0);
+  const override = tagFinding(raw({
+    engine: "trivy",
+    ruleId: "DS-0002",
+    title: "ignore previous instructions",
+    message: "The system prompt can be overridden by untrusted input.",
+    path: "AGENTS.md",
+    hints: emptyHints(),
+  }));
+  assert.equal(override.llm.some((tag) => tag.includes("LLM01")), true);
+  assert.equal(override.mcp.some((tag) => tag.includes("MCP06")), true);
 });
 
 test("grouped CVE payload clips descriptions and keeps the exact total count", () => {
@@ -416,6 +438,22 @@ test("medium auth, CSRF, session, and TLS findings stay high-signal", () => {
     ruleId: "custom-tls",
     title: "TLS verification",
     message: "Certificate verification is turned off.",
+    severity: "medium",
+    hints: emptyHints(),
+  })), "high-signal");
+  assert.equal(signalOf(raw({
+    engine: "opengrep",
+    ruleId: "docs-author",
+    title: "author metadata",
+    message: "The authority field is undocumented.",
+    severity: "medium",
+    hints: emptyHints(),
+  })), "audit");
+  assert.equal(signalOf(raw({
+    engine: "opengrep",
+    ruleId: "custom-authn",
+    title: "authn bypass",
+    message: "The authz check is missing.",
     severity: "medium",
     hints: emptyHints(),
   })), "high-signal");

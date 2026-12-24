@@ -30,7 +30,7 @@ const HIGH_SIGNAL_RULES = new Set([
 ]);
 
 const HIGH_SIGNAL_PATTERN =
-  /inject|eval|exec|deserial|pickle|marshal|yaml\.load|md5|sha1|secret|ssrf|path.?trav|xss|html_safe|innerhtml|prototype|permit!|open.?redirect|command|shell=True|InsecureSkipVerify|cve-|ghsa-|sqli|sql|auth|password|csrf|tls|session|login/i;
+  /inject|eval|exec|deserial|pickle|marshal|yaml\.load|md5|sha1|secret|ssrf|path.?trav|xss|html_safe|innerhtml|prototype|permit!|open.?redirect|command|shell=True|InsecureSkipVerify|cve-|ghsa-|sqli|\bsql\b|\bauth(?:entication|orization|n|z)?\b|password|csrf|\btls\b|session|login/i;
 
 const AUDIT_PATTERN =
   /jquery|unsafe-|unpinned|hardening|style|chmod|latest tag|debug.?log|audit hint|best practice/i;

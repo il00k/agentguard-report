@@ -197,7 +197,7 @@ function aiFallbackTags(raw: RawFinding): OwaspTags {
   if (/secret|token|api key|private key|credential/i.test(haystack) || raw.ruleId.startsWith("secret:")) {
     return tags(TOP10.A02, LLM.LLM02, MCP.MCP01);
   }
-  if (/prompt[- ]injection|ignore previous|instruction/i.test(haystack)) {
+  if (/prompt[- ]injection|system prompt|override instructions?|instruction override|ignore previous(?: instructions)?/i.test(haystack)) {
     return tags(TOP10.A04, LLM.LLM01, MCP.MCP06);
   }
   if (/\beval\b|\bexec\b|shell|injection|command/i.test(haystack)) {
