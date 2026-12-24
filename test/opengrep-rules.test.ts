@@ -89,12 +89,19 @@ test("tightened rules flag unsafe lines and ignore safe literals", { timeout: 12
       "func unsafe(url string) {",
       "  _, _ = http.Get(url)",
       "}",
+      "func paths(userDir string) {",
+      "  _, _ = os.ReadFile(filepath.Join(\"var\", \"config.json\"))",
+      "  _, _ = os.ReadFile(filepath.Join(userDir, \"config.json\"))",
+      "}",
       "",
     ].join("\n"),
     "paths.js": [
       "const path = require('path');",
       "const fs = require('fs');",
       "fs.readFileSync(path.join(__dirname, \"config.json\"));",
+      "fs.readFileSync(path.join(process.cwd(), \"config.json\"));",
+      "fs.readFileSync(path.join(\"var\", \"config.json\"));",
+      "fs.readFileSync(path.join(userDir, \"config.json\"));",
       "fs.readFileSync(path.join(__dirname, userFile));",
       "const password = \"Enter your password\";",
       "const api_key = \"abcd1234secret\";",
@@ -106,6 +113,8 @@ test("tightened rules flag unsafe lines and ignore safe literals", { timeout: 12
       "yaml.load(x)",
       "password = \"Enter your password\"",
       "secret = \"abcd1234secret\"",
+      "open(os.path.join(\"var\", \"config.json\"))",
+      "open(os.path.join(user_dir, \"config.json\"))",
       "",
     ].join("\n"),
     "comments.rb": [
@@ -152,8 +161,10 @@ test("tightened rules flag unsafe lines and ignore safe literals", { timeout: 12
       .map((finding) => finding.startLine)
       .sort((left, right) => left - right);
     assert.deepEqual(lines("agentguard.go-ssrf", "client.go"), [8]);
-    assert.deepEqual(lines("agentguard.js-path-traversal", "paths.js"), [4]);
-    assert.deepEqual(lines("agentguard.js-hardcoded-secret", "paths.js"), [6]);
+    assert.deepEqual(lines("agentguard.go-path-join", "client.go"), [12]);
+    assert.deepEqual(lines("agentguard.python-path-open", "load.py"), [7]);
+    assert.deepEqual(lines("agentguard.js-path-traversal", "paths.js"), [6, 7]);
+    assert.deepEqual(lines("agentguard.js-hardcoded-secret", "paths.js"), [9]);
     assert.deepEqual(lines("agentguard.python-yaml-load", "load.py"), [3]);
     assert.deepEqual(lines("agentguard.python-hardcoded-secret", "load.py"), [5]);
     assert.deepEqual(lines("agentguard.ruby-backticks", "comments.rb"), [4]);

@@ -143,6 +143,133 @@ test("grouped lockfile CVEs keep an exact count and never mix package fields", (
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("SARIF keeps finding detail, package titles, and a separate truncation rule", async () => {
+  const { reportToSarif } = await import("../src/domain/sarif-export.ts");
+  const report = {
+    version: 1 as const,
+    id: "octocat--hello-world" as Report["id"],
+    source: { kind: "github" as const, url: "https://github.com/octocat/hello-world", owner: "octocat", repo: "hello-world" },
+    commitSha: null,
+    scannedAt: "2026-12-17T00:00:00.000Z",
+    risk: { score: 1, label: "high" as const, counts: { critical: 0, high: 1, medium: 0, low: 0, info: 0 } },
+    engines: {
+      cfgaudit: { state: "skipped" as const, detail: "missing", durationMs: 0, findingCount: 0 },
+      zizmor: { state: "skipped" as const, detail: "missing", durationMs: 0, findingCount: 0 },
+      actionlint: { state: "skipped" as const, detail: "missing", durationMs: 0, findingCount: 0 },
+      opengrep: { state: "ok" as const, detail: "opengrep", durationMs: 1, findingCount: 1 },
+      trivy: { state: "ok" as const, detail: "trivy", durationMs: 1, findingCount: 1 },
+      shellcheck: { state: "skipped" as const, detail: "missing", durationMs: 0, findingCount: 0 },
+    },
+    findings: [
+      {
+        id: "eval",
+        engines: ["opengrep" as const],
+        rules: ["agentguard.js-eval"],
+        title: "agentguard.js-eval",
+        message: "eval runs a string",
+        severity: "high" as const,
+        path: "app.js",
+        startLine: 1,
+        endLine: 1,
+        snippet: "eval(user)",
+        owasp: { top10: ["A03:2021 Injection"], llm: [], mcp: [] },
+        explanation: { source: "fallback" as const, impact: "Impact text.", fix: "Remove eval." },
+        signal: "high-signal" as const,
+      },
+      {
+        id: "group",
+        engines: ["trivy" as const],
+        rules: ["CVE-2024-0001"],
+        title: "3 advisories",
+        message: "grouped",
+        severity: "high" as const,
+        path: "Gemfile.lock",
+        startLine: 1,
+        endLine: 1,
+        snippet: "GEM",
+        owasp: { top10: ["A06:2021 Vulnerable and Outdated Components"], llm: [], mcp: [] },
+        explanation: { source: "fallback" as const, impact: "Impact.", fix: "Upgrade." },
+        signal: "high-signal" as const,
+        cveCount: 3,
+        uniqueCveCount: 1,
+        groupedCves: [
+          { id: "CVE-2024-0001", packageName: "alpha", version: "1.0.0", severity: "high" as const, title: "alpha title", description: "alpha description", fixHint: "Upgrade alpha" },
+          { id: "CVE-2024-0001", packageName: "beta", version: "2.0.0", severity: "medium" as const, title: "beta title", description: "beta description", fixHint: "Upgrade beta" },
+        ],
+      },
+    ],
+    omittedFindings: 0,
+  };
+  const sarif = reportToSarif(report as unknown as Report) as {
+    runs: {
+      tool: { driver: { rules: { id: string; shortDescription: { text: string } }[] } };
+      results: { ruleId: string; message: { text: string } }[];
+    }[];
+  };
+  const ordinary = sarif.runs[0]?.results.find((result) => result.ruleId === "agentguard.js-eval");
+  assert.match(ordinary?.message.text ?? "", /eval runs a string/);
+  assert.match(ordinary?.message.text ?? "", /Impact text/);
+  const alpha = sarif.runs[0]?.results.find((result) => result.ruleId.includes("alpha"));
+  const beta = sarif.runs[0]?.results.find((result) => result.ruleId.includes("beta"));
+  assert.match(alpha?.message.text ?? "", /alpha description/);
+  assert.match(beta?.message.text ?? "", /beta description/);
+  assert.equal(sarif.runs[0]?.tool.driver.rules.find((rule) => rule.id.includes("alpha"))?.shortDescription.text, "alpha title");
+  assert.equal(sarif.runs[0]?.tool.driver.rules.find((rule) => rule.id.includes("beta"))?.shortDescription.text, "beta title");
+  const truncated = sarif.runs[0]?.results.find((result) => result.ruleId === "agentguard/advisory-list-truncated");
+  assert.match(truncated?.message.text ?? "", /Showing 2 of 3 advisories/);
+  assert.equal(truncated?.ruleId.startsWith("CVE-"), false);
+});
+
+test("truncated advisory labels use the same unique ID count", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-cve-unique-"));
+  fs.writeFileSync(path.join(dir, "Gemfile.lock"), "GEM\n");
+  const vulns = Array.from({ length: MAX_GROUPED_CVES + 2 }, (_item, index) => ({
+    VulnerabilityID: index < MAX_GROUPED_CVES ? "CVE-2024-0001" : `CVE-2024-${String(index)}`,
+    PkgName: `pkg-${String(index)}`,
+    InstalledVersion: "1.0.0",
+    Title: `title ${String(index)}`,
+    Description: `description ${String(index)}`,
+    Severity: index < MAX_GROUPED_CVES ? "HIGH" : "LOW",
+  }));
+  const parsed = parseTrivy(JSON.stringify({ Results: [{ Target: "Gemfile.lock", Vulnerabilities: vulns }] }), dir);
+  assert.ok(parsed);
+  const grouped = normalizeFindings(dir, parsed).findings[0];
+  assert.ok(grouped);
+  const unique = grouped.uniqueCveCount ?? 0;
+  assert.match(grouped.title, new RegExp(`${String(unique)} unique`));
+  assert.match(grouped.message, new RegExp(`${String(unique)} unique`));
+  assert.match(grouped.message, new RegExp(`Showing ${String(MAX_GROUPED_CVES)} of ${String(MAX_GROUPED_CVES + 2)} advisories`));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("merged findings keep secret values redacted", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-merge-secret-"));
+  fs.writeFileSync(path.join(dir, "app.js"), "const password = \"supersecret\";\n");
+  const { findings } = normalizeFindings(dir, [
+    raw({
+      engine: "opengrep",
+      ruleId: "agentguard.js-hardcoded-secret",
+      title: "secret",
+      message: "password = \"supersecret\"",
+      severity: "high",
+      path: "app.js",
+      hints: emptyHints(),
+    }),
+    raw({
+      engine: "trivy",
+      ruleId: "secret:generic",
+      title: "password = \"supersecret\"",
+      message: "password = \"supersecret\"",
+      severity: "critical",
+      path: "app.js",
+      hints: emptyHints(),
+    }),
+  ]);
+  assert.equal(findings.length, 1);
+  assert.equal(JSON.stringify(findings).includes("supersecret"), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("low docker findings stay audit and high docker findings stay high-signal", () => {
   assert.equal(signalOf(raw({
     engine: "trivy",
@@ -567,14 +694,12 @@ test("194 lockfile advisories stay aligned and SARIF keeps each title", async ()
   };
   const sarif = reportToSarif(report) as { runs: { tool: { driver: { rules: { id: string; shortDescription: { text: string } }[] } }; results: { ruleId: string }[] }[] };
   assert.equal(sarif.runs[0]?.results.length, 194);
-  const titles = new Set((grouped.groupedCves ?? []).map((entry) => entry.title));
-  for (const rule of sarif.runs[0]?.tool.driver.rules ?? []) {
-    if (rule.id.startsWith("CVE-")) {
-      assert.equal(titles.has(rule.shortDescription.text), true);
-    }
+  for (const entry of grouped.groupedCves ?? []) {
+    const rule: { id: string; shortDescription: { text: string } } | undefined = (sarif.runs[0]?.tool.driver.rules ?? []).find((item) => item.id === `${entry.id} (${entry.packageName} ${entry.version})`);
+    assert.equal(rule?.shortDescription.text, entry.title);
   }
   for (const result of sarif.runs[0]?.results ?? []) {
-    assert.equal((grouped.groupedCves ?? []).some((entry) => entry.id === result.ruleId), true);
+    assert.equal((grouped.groupedCves ?? []).some((entry) => result.ruleId.startsWith(`${entry.id} (`)), true);
   }
   const pdf = await reportToPdf(report);
   const document = await getDocumentProxy(new Uint8Array(pdf));
@@ -730,6 +855,7 @@ test("AI-agent config detection covers current agent files and fails closed", ()
     ".github/instructions/review.instructions.md",
     ".github/prompts/fix.prompt.md",
     ".github/agents/helper.md",
+    "packages/app/.github/copilot-instructions.md",
   ];
   for (const name of names) {
     const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-ai-name-"));

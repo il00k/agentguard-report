@@ -57,16 +57,24 @@ rules:
     pattern-either:
       - patterns:
           - pattern: fs.readFile(path.join(..., $USER), ...)
-          - pattern-not: fs.readFile(path.join(..., "..."), ...)
+          - pattern-not: fs.readFile(path.join("...", "..."), ...)
+          - pattern-not: fs.readFile(path.join(__dirname, "..."), ...)
+          - pattern-not: fs.readFile(path.join(process.cwd(), "..."), ...)
       - patterns:
           - pattern: fs.readFileSync(path.join(..., $USER), ...)
-          - pattern-not: fs.readFileSync(path.join(..., "..."), ...)
+          - pattern-not: fs.readFileSync(path.join("...", "..."), ...)
+          - pattern-not: fs.readFileSync(path.join(__dirname, "..."), ...)
+          - pattern-not: fs.readFileSync(path.join(process.cwd(), "..."), ...)
       - patterns:
           - pattern: fs.promises.readFile(path.join(..., $USER), ...)
-          - pattern-not: fs.promises.readFile(path.join(..., "..."), ...)
+          - pattern-not: fs.promises.readFile(path.join("...", "..."), ...)
+          - pattern-not: fs.promises.readFile(path.join(__dirname, "..."), ...)
+          - pattern-not: fs.promises.readFile(path.join(process.cwd(), "..."), ...)
       - patterns:
           - pattern: readFile(path.join(..., $USER), ...)
-          - pattern-not: readFile(path.join(..., "..."), ...)
+          - pattern-not: readFile(path.join("...", "..."), ...)
+          - pattern-not: readFile(path.join(__dirname, "..."), ...)
+          - pattern-not: readFile(path.join(process.cwd(), "..."), ...)
 
   - id: agentguard.js-prototype-pollution
     languages: [javascript, typescript]

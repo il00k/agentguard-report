@@ -10,6 +10,10 @@ function level(severity: Finding["severity"]): string {
   return "note";
 }
 
+function advisoryRuleId(cve: { id: string; packageName: string; version: string }): string {
+  return `${cve.id} (${cve.packageName} ${cve.version})`;
+}
+
 function sarifResult(
   finding: Finding,
   ruleId: string,
@@ -21,7 +25,7 @@ function sarifResult(
   return {
     ruleId,
     level: level(severity),
-    message: { text: `${title}\n\nFix: ${fix}` },
+    message: { text: title },
     locations: [
       {
         physicalLocation: {
@@ -58,7 +62,14 @@ export function reportToSarif(report: Report): unknown {
       }
     }
     for (const cve of finding.groupedCves ?? []) {
-      rules.set(cve.id, { id: cve.id, shortDescription: { text: cve.title } });
+      const ruleId = advisoryRuleId(cve);
+      rules.set(ruleId, { id: ruleId, shortDescription: { text: cve.title } });
+    }
+    if ((finding.cveCount ?? 0) > (finding.groupedCves?.length ?? 0)) {
+      rules.set("agentguard/advisory-list-truncated", {
+        id: "agentguard/advisory-list-truncated",
+        shortDescription: { text: "Advisory list truncated" },
+      });
     }
   }
   return {
@@ -82,13 +93,26 @@ export function reportToSarif(report: Report): unknown {
         results: report.findings.flatMap((finding) => {
           const advisories = finding.groupedCves ?? [];
           if (advisories.length === 0) {
-            return [sarifResult(finding, finding.rules[0] ?? "finding", finding.title, finding.severity, finding.explanation.fix)];
+            return [sarifResult(
+              finding,
+              finding.rules[0] ?? "finding",
+              `${finding.message}\n\n${finding.explanation.impact}\n\nFix: ${finding.explanation.fix}`,
+              finding.severity,
+              finding.explanation.fix,
+            )];
           }
-          const results = advisories.map((cve) => sarifResult(finding, cve.id, cve.title, cve.severity, cve.fixHint, cve));
+          const results = advisories.map((cve) => sarifResult(
+            finding,
+            advisoryRuleId(cve),
+            `${cve.title}. ${cve.description}\n\nFix: ${cve.fixHint}`,
+            cve.severity,
+            cve.fixHint,
+            cve,
+          ));
           if ((finding.cveCount ?? advisories.length) > advisories.length) {
             results.push(sarifResult(
               finding,
-              finding.rules[0] ?? "finding",
+              "agentguard/advisory-list-truncated",
               `Showing ${String(advisories.length)} of ${String(finding.cveCount)} advisories.`,
               finding.severity,
               finding.explanation.fix,

@@ -33,12 +33,12 @@ function isAiFile(name: string): boolean {
 
 function isAiRelativePath(relative: string): boolean {
   const lower = relative.toLowerCase();
-  if (lower === ".github/copilot-instructions.md") {
+  if (lower === ".github/copilot-instructions.md" || lower.endsWith("/.github/copilot-instructions.md")) {
     return true;
   }
-  return /^\.github\/instructions\/[^/]+\.instructions\.md$/.test(lower)
-    || /^\.github\/prompts\/[^/]+\.prompt\.md$/.test(lower)
-    || /^\.github\/agents\/[^/]+\.md$/.test(lower);
+  return /(^|\/)\.github\/instructions\/[^/]+\.instructions\.md$/.test(lower)
+    || /(^|\/)\.github\/prompts\/[^/]+\.prompt\.md$/.test(lower)
+    || /(^|\/)\.github\/agents\/[^/]+\.md$/.test(lower);
 }
 
 export function detectAiConfig(repoDir: string): AiConfigStatus {

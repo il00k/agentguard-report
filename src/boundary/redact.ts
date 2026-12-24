@@ -8,6 +8,7 @@ const PATTERNS: RegExp[] = [
 
 const QUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(["'])(?:\\.|(?!\2)[^\\\r\n]){8,}\2/gi;
 const ENV = /^(\s*(?:\d+\s+)?(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY)[A-Z0-9_]*=)(?!["'$])\S{8,}/gm;
+const UNQUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(?!["'$[]|\[redacted\])(?!(?:true|false|null|none|nil|undefined|changeme|placeholder|example|dummy)\b)(?![A-Za-z_][\w.]*\s*\()[^\s"'#]{8,}/gi;
 
 export function redactText(value: string): string {
   let next = value;
@@ -15,6 +16,7 @@ export function redactText(value: string): string {
     next = next.replace(pattern, "[redacted]");
   }
   next = next.replace(QUOTED, "$1$2[redacted]$2");
+  next = next.replace(UNQUOTED, "$1[redacted]");
   next = next.replace(ENV, "$1[redacted]");
   return next;
 }

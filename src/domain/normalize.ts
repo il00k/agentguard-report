@@ -175,14 +175,14 @@ function groupedCveTitle(path: string, entries: GroupedCve[], total: number): st
   return `${advisoryCountLabel(total, uniqueIds(entries))} in ${path}`;
 }
 
-function groupedCveMessage(path: string, entries: GroupedCve[], total = entries.length): string {
+function groupedCveMessage(path: string, entries: GroupedCve[], total = entries.length, unique = uniqueIds(entries)): string {
   const packages = [...new Set(entries.map((entry) => entry.packageName))];
   const preview = packages.slice(0, 4).join(", ");
   const extra = packages.length > 4 ? `, and ${String(packages.length - 4)} more` : "";
   const truncated = total > entries.length
     ? ` Showing ${String(entries.length)} of ${String(total)} advisories.`
     : "";
-  return `${advisoryCountLabel(total, uniqueIds(entries))} in ${path} covering ${preview}${extra}. Expand the grouped row to read each retained advisory with its own package, version, severity, title, description, and fix.${truncated}`;
+  return `${advisoryCountLabel(total, unique)} in ${path} covering ${preview}${extra}. Expand the grouped row to read each retained advisory with its own package, version, severity, title, description, and fix.${truncated}`;
 }
 
 export type PendingFinding = Omit<Finding, "explanation"> & { fixHint: string };
@@ -261,11 +261,12 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
     }
     if (SEVERITY_RANK[severity] > SEVERITY_RANK[existing.severity]) {
       existing.severity = severity;
-      existing.title = clip(raw.title, 180);
+      existing.title = clip(redactText(raw.title), 180);
       existing.fixHint = raw.fixHint || existing.fixHint;
     }
-    if (!existing.message.includes(clip(raw.message, 700)) && existing.message.length < 900) {
-      existing.message = clip(`${existing.message} ${raw.message}`, 900);
+    const nextMessage = clip(redactText(raw.message), 700);
+    if (!existing.message.includes(nextMessage) && existing.message.length < 900) {
+      existing.message = clip(`${existing.message} ${nextMessage}`, 900);
     }
     existing.endLine = Math.max(existing.endLine, raw.endLine);
     existing.owasp = unionTags(existing.owasp, owasp);
@@ -309,7 +310,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
       engines: engines.length > 0 ? engines : draft.engines,
       rules: draft.rules,
       title: totalCves > 0 ? groupedCveTitle(draft.path, draft.groupedCves, totalCves) : draft.title,
-      message: totalCves > 0 ? groupedCveMessage(draft.path, grouped, totalCves) : draft.message,
+      message: totalCves > 0 ? groupedCveMessage(draft.path, grouped, totalCves, uniqueIds(draft.groupedCves)) : draft.message,
       severity: draft.severity,
       path: draft.path,
       startLine: draft.startLine,

@@ -43,6 +43,14 @@ test("generic secret assignments are masked and non-secrets stay unchanged", () 
   assert.equal(redactText("token = getToken(request)"), "token = getToken(request)");
   assert.equal(redactText('integrity: "sha512-abcdef"'), 'integrity: "sha512-abcdef"');
   assert.equal(redactText("API_KEY=$FROM_ENV"), "API_KEY=$FROM_ENV");
+  for (const sample of ["password: supersecret", "api_key=supersecret", "secret => supersecret"]) {
+    const once = redactText(sample);
+    assert.equal(once.includes("supersecret"), false, sample);
+    assert.equal(redactText(once), once);
+  }
+  assert.equal(redactText("password: true"), "password: true");
+  assert.equal(redactText("password: changeme"), "password: changeme");
+  assert.equal(redactText("api_key=$FROM_ENV"), "api_key=$FROM_ENV");
 });
 
 test("tags a non-AI finding with OWASP Top 10 and leaves LLM/MCP empty", () => {
