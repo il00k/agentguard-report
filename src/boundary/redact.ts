@@ -329,7 +329,15 @@ function continuedStringLooksLikeSql(source: string, scan: QuoteScan, quoteAt: n
   if (openAt === undefined || openAt < 0) {
     return false;
   }
-  return /\b(?:SELECT|INSERT|UPDATE|DELETE|WHERE|FROM|JOIN)\b/i.test(source.slice(openAt + 1, quoteAt));
+  const before = source.slice(openAt + 1, quoteAt);
+  const comparison = /(?:WHERE|AND|OR|HAVING|ON|SET)\s+[`"[]?[\w.]+[`"\]]?\s*=\s*$/i.exec(before);
+  if (!comparison) {
+    return false;
+  }
+  const lineStart = before.lastIndexOf("\n", comparison.index - 1) + 1;
+  const atLineStart = before.slice(lineStart, comparison.index).trim() === "";
+  const strongSql = /\bSELECT\b[\s\S]*\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\b[\s\S]*\bSET\b|\bDELETE\s+FROM\b/i.test(before);
+  return atLineStart || strongSql;
 }
 
 function quotedLooksDynamic(value: string, quote: string, fstring: boolean): boolean {

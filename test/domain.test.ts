@@ -294,6 +294,14 @@ test("redaction handles triple quotes, prefixes, and continued lines", () => {
   const compactReturn = `note = "unterminated\npassword = "+secret+"\nreturn "ok"`;
   assert.equal(redactText(compactReturn).includes("+secret+"), false);
   assert.equal(redactPreservingLines(compactReturn).includes("+secret+"), false);
+  const englishFrom = `note = "choose from\npassword = " + CorrectHorse + "\nother = "ok"`;
+  assert.equal(redactText(englishFrom).includes("CorrectHorse"), false);
+  assert.equal(redactPreservingLines(englishFrom).includes("CorrectHorse"), false);
+  const englishWhere = `note = "look where\npassword = " + CorrectHorse + "\nother = "ok"`;
+  assert.equal(redactText(englishWhere).includes("CorrectHorse"), false);
+  const midQuery = `clause = " AND\npassword = " + password + " AND x=1"`;
+  assert.equal(redactText(midQuery), midQuery);
+  assert.equal(redactPreservingLines(midQuery), midQuery);
 });
 
 test("redaction uses quote context instead of plus heuristics", () => {

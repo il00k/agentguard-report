@@ -27,6 +27,7 @@
 - Redaction masks continued-quote secrets when later lines follow, and keeps truncated SQL calls visible.
 - Redaction keeps compact calls, undotted bracket reads, and later-closed SQL concatenation visible, and masks plus-wrapped secrets before a later quote.
 - Redaction keeps SQL concatenation visible when later query text has a semicolon or assignment, and masks expression-shaped secrets after a continued quote close.
+- Redaction keeps mid-query SQL concatenation visible and does not treat ordinary words such as from or where as SQL.
 - Redaction keeps trailing punctuation on code assignments, treats Python `{name}` interpolation as dynamic, and still masks punctuated or dotted config secrets.
 - Redaction keeps colon-style code reads, template expressions, and Go `:=` assignments visible, and masks `:=` secret literals.
 - Bare colon assignments redact unquoted secrets unless the value is an unambiguous runtime or env read, including bracket env reads and `import.meta.env`.
