@@ -164,7 +164,7 @@ function parseFinding(value: unknown): Finding | undefined {
     explanation: { source, impact, fix },
     signal,
     ...optionalDependencyRefs(value.dependencyRefs),
-    ...optionalGroupedCves(value.groupedCves, value.cveCount),
+    ...optionalGroupedCves(value.groupedCves, value.cveCount, value.uniqueCveCount),
     ...optionalChallenge(value.challenge),
     ...optionalPatch(value.candidatePatch),
   };
@@ -221,7 +221,7 @@ function parseGroupedCve(value: unknown): GroupedCve | undefined {
   return { id, packageName, version, severity, title, description, fixHint };
 }
 
-function optionalGroupedCves(value: unknown, count: unknown): { groupedCves?: GroupedCve[]; cveCount?: number } {
+function optionalGroupedCves(value: unknown, count: unknown, unique: unknown): { groupedCves?: GroupedCve[]; cveCount?: number; uniqueCveCount?: number } {
   if (!Array.isArray(value)) {
     return {};
   }
@@ -235,7 +235,11 @@ function optionalGroupedCves(value: unknown, count: unknown): { groupedCves?: Gr
   if (grouped.length === 0) {
     return {};
   }
-  return { groupedCves: grouped, cveCount: typeof count === "number" ? count : grouped.length };
+  return {
+    groupedCves: grouped,
+    cveCount: typeof count === "number" ? count : grouped.length,
+    ...(typeof unique === "number" ? { uniqueCveCount: unique } : {}),
+  };
 }
 
 function parseEvidence(value: unknown): ChallengeEvidence[] | undefined {

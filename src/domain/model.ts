@@ -132,6 +132,7 @@ export type Finding = {
   dependencyRefs?: DependencyRef[];
   groupedCves?: GroupedCve[];
   cveCount?: number;
+  uniqueCveCount?: number;
   challenge?: ChallengeVerdict;
   candidatePatch?: CandidatePatch;
 };

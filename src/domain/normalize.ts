@@ -36,7 +36,7 @@ const CRITICAL_RULES = new Set([
 ]);
 
 const MAX_FINDINGS = 400;
-export const MAX_GROUPED_CVES = 40;
+export const MAX_GROUPED_CVES = 2000;
 const MAX_CVE_DESCRIPTION = 400;
 
 type Draft = {
@@ -159,8 +159,20 @@ function clip(value: string, max: number): string {
   return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
 }
 
-function groupedCveTitle(path: string, count: number): string {
-  return `${String(count)} ${count === 1 ? "CVE" : "CVEs"} in ${path}`;
+export function advisoryCountLabel(count: number, unique: number): string {
+  const noun = count === 1 ? "advisory" : "advisories";
+  if (unique === count) {
+    return `${String(count)} ${noun}`;
+  }
+  return `${String(count)} ${noun} (${String(unique)} unique ${unique === 1 ? "ID" : "IDs"})`;
+}
+
+function uniqueIds(entries: GroupedCve[]): number {
+  return new Set(entries.map((entry) => entry.id)).size;
+}
+
+function groupedCveTitle(path: string, entries: GroupedCve[], total: number): string {
+  return `${advisoryCountLabel(total, uniqueIds(entries))} in ${path}`;
 }
 
 function groupedCveMessage(path: string, entries: GroupedCve[], total = entries.length): string {
@@ -168,9 +180,9 @@ function groupedCveMessage(path: string, entries: GroupedCve[], total = entries.
   const preview = packages.slice(0, 4).join(", ");
   const extra = packages.length > 4 ? `, and ${String(packages.length - 4)} more` : "";
   const truncated = total > entries.length
-    ? ` Showing top ${String(entries.length)} by severity.`
+    ? ` Showing ${String(entries.length)} of ${String(total)} advisories.`
     : "";
-  return `${String(total)} dependency ${total === 1 ? "advisory" : "advisories"} in ${path} covering ${preview}${extra}. Expand the grouped row to read each retained CVE with its own package, version, severity, title, and description.${truncated}`;
+  return `${advisoryCountLabel(total, uniqueIds(entries))} in ${path} covering ${preview}${extra}. Expand the grouped row to read each retained advisory with its own package, version, severity, title, description, and fix.${truncated}`;
 }
 
 export type PendingFinding = Omit<Finding, "explanation"> & { fixHint: string };
@@ -215,7 +227,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
       if (!existing) {
         const draft = draftFrom(raw, key, owasp, severity);
         rememberCve(draft.groupedCves, entry);
-        draft.title = groupedCveTitle(path, draft.groupedCves.length);
+        draft.title = groupedCveTitle(path, draft.groupedCves, draft.groupedCves.length);
         draft.message = groupedCveMessage(path, draft.groupedCves);
         groups.set(key, draft);
         continue;
@@ -230,9 +242,9 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
       existing.signal = higherSignal(existing.signal, signalOf(raw));
       existing.owasp = unionTags(existing.owasp, owasp);
       rememberRef(existing.dependencyRefs, dependencyRefFrom(raw));
-      existing.title = groupedCveTitle(path, existing.groupedCves.length);
+      existing.title = groupedCveTitle(path, existing.groupedCves, existing.groupedCves.length);
       existing.message = groupedCveMessage(path, existing.groupedCves);
-      existing.fixHint = `Upgrade each flagged package to a version that is no longer listed. ${String(existing.groupedCves.length)} CVEs are grouped on this lockfile.`;
+      existing.fixHint = `Upgrade each flagged package to a version that is no longer listed. ${advisoryCountLabel(existing.groupedCves.length, uniqueIds(existing.groupedCves))} are grouped on this lockfile.`;
       continue;
     }
     const key = primaryCluster(path, raw.startLine, owasp);
@@ -296,7 +308,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
       id: draft.id,
       engines: engines.length > 0 ? engines : draft.engines,
       rules: draft.rules,
-      title: totalCves > 0 ? groupedCveTitle(draft.path, totalCves) : draft.title,
+      title: totalCves > 0 ? groupedCveTitle(draft.path, draft.groupedCves, totalCves) : draft.title,
       message: totalCves > 0 ? groupedCveMessage(draft.path, grouped, totalCves) : draft.message,
       severity: draft.severity,
       path: draft.path,
@@ -307,7 +319,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
       signal: draft.signal,
       fixHint: draft.fixHint,
       ...(draft.dependencyRefs.length > 0 ? { dependencyRefs: draft.dependencyRefs } : {}),
-      ...(totalCves > 0 ? { groupedCves: grouped, cveCount: totalCves } : {}),
+      ...(totalCves > 0 ? { groupedCves: grouped, cveCount: totalCves, uniqueCveCount: uniqueIds(draft.groupedCves) } : {}),
     };
   });
   return { findings, omittedFindings };

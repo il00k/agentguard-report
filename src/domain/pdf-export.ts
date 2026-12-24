@@ -524,24 +524,32 @@ function drawFinding(pen: Pen, finding: Finding, position: string): void {
     }
   }
   if ((finding.cveCount ?? 0) > 0) {
-    fact(pen, "CVE count", String(finding.cveCount), "regular");
+    const unique = finding.uniqueCveCount ?? finding.cveCount ?? 0;
+    const count = finding.cveCount ?? 0;
+    const label = unique === count
+      ? `${String(count)} ${count === 1 ? "advisory" : "advisories"}`
+      : `${String(count)} advisories (${String(unique)} unique ${unique === 1 ? "ID" : "IDs"})`;
+    fact(pen, "Advisories", label, "regular");
   }
   pen.doc.y += 8;
   section(pen, "Scanner finding", finding.message);
   if (finding.groupedCves && finding.groupedCves.length > 0) {
-    section(pen, "Grouped CVEs", `${String(finding.cveCount ?? finding.groupedCves.length)} advisories. Each entry keeps its own ID, package, version, severity, title, and description.`);
+    section(pen, "Grouped advisories", `${String(finding.cveCount ?? finding.groupedCves.length)} advisories. Each entry keeps its own ID, package, version, severity, title, description, and fix.`);
     const shown = finding.groupedCves.slice(0, 40);
     for (const cve of shown) {
       write(
         pen,
-        `${cve.id} · ${cve.packageName} ${cve.version} · ${cve.severity.toUpperCase()} · ${cve.title}. ${cve.description}`,
+        `${cve.id} · ${cve.packageName} ${cve.version} · ${cve.severity.toUpperCase()} · ${cve.title}. ${cve.description} ${cve.fixHint}`,
         TEXT.body,
         { after: 4 },
       );
     }
+    for (const cve of finding.groupedCves.slice(40)) {
+      write(pen, `${cve.id} · ${cve.packageName} ${cve.version} · ${cve.severity.toUpperCase()} · ${cve.title}`, TEXT.body, { after: 2 });
+    }
     const total = finding.cveCount ?? finding.groupedCves.length;
-    if (total > shown.length) {
-      write(pen, `Showing top ${String(shown.length)} by severity. ${String(total - shown.length)} more CVEs are counted on this card.`, TEXT.body, { after: 4 });
+    if (total > finding.groupedCves.length) {
+      write(pen, `Showing ${String(finding.groupedCves.length)} of ${String(total)} advisories.`, TEXT.body, { after: 4 });
     }
   }
   if (finding.challenge) {

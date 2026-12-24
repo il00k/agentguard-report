@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { challengeFindings, challengeNote, challengePassFrom } from "../src/domain/challenge.ts";
-import { emptyHints, NO_AI_CONFIG_LINE, type RawFinding } from "../src/domain/model.ts";
+import { emptyHints, NO_AI_CONFIG_LINE, type RawFinding, type Report } from "../src/domain/model.ts";
 import { MAX_GROUPED_CVES, normalizeFindings } from "../src/domain/normalize.ts";
 import { tagFinding } from "../src/domain/owasp.ts";
 import { signalOf } from "../src/domain/signal.ts";
@@ -125,7 +125,7 @@ test("grouped lockfile CVEs keep an exact count and never mix package fields", (
   const grouped = findings[0];
   assert.ok(grouped);
   assert.equal(grouped.cveCount, 3);
-  assert.match(grouped.title, /3 CVEs/);
+  assert.match(grouped.title, /3 advisories/);
   assert.equal(grouped.groupedCves?.length, 3);
   const byId = new Map(grouped.groupedCves?.map((entry) => [entry.id, entry]));
   assert.equal(byId.get("CVE-2021-1111")?.packageName, "concurrent-ruby");
@@ -303,7 +303,7 @@ test("PDF export prints grouped CVE counts and the no-AI status line", async () 
   const squashed = text.replace(/\s+/g, " ");
   assert.match(squashed, /No AI-agent config files found/);
   assert.match(squashed, /did not run/);
-  assert.match(squashed, /CVE count/);
+  assert.match(squashed, /Advisories/);
   assert.match(squashed, /concurrent-ruby/);
   assert.match(squashed, /actionmailbox/);
   assert.match(squashed, /Action Mailbox leak/);
@@ -469,6 +469,74 @@ test("AI-agent file findings receive LLM and MCP tags even without rule hints", 
   assert.equal(override.mcp.some((tag) => tag.includes("MCP06")), true);
 });
 
+test("194 lockfile advisories stay aligned and SARIF keeps each title", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-cve-194-"));
+  fs.writeFileSync(path.join(dir, "Gemfile.lock"), "GEM\n");
+  const vulns = Array.from({ length: 194 }, (_item, index) => ({
+    VulnerabilityID: index === 193 ? "CVE-2024-0000" : `CVE-2024-${String(index).padStart(4, "0")}`,
+    PkgName: index === 193 ? "concurrent-ruby" : `pkg-${String(index)}`,
+    InstalledVersion: "1.0.0",
+    Title: `title ${String(index)}`,
+    Description: `description ${String(index)}`,
+    Severity: "HIGH",
+  }));
+  vulns[0] = { ...vulns[0]!, VulnerabilityID: "CVE-2024-0000", PkgName: "actionmailbox", Title: "title 0" };
+  const parsed = parseTrivy(JSON.stringify({ Results: [{ Target: "Gemfile.lock", Vulnerabilities: vulns }] }), dir);
+  assert.ok(parsed);
+  const { findings } = normalizeFindings(dir, parsed);
+  const grouped = findings[0];
+  assert.ok(grouped);
+  assert.equal(grouped.groupedCves?.length, 194);
+  assert.equal(grouped.cveCount, 194);
+  assert.equal(grouped.uniqueCveCount, 193);
+  assert.match(grouped.title, /194 advisories \(193 unique IDs\)/);
+  for (const entry of grouped.groupedCves ?? []) {
+    const index = vulns.findIndex((item) => item.VulnerabilityID === entry.id && item.PkgName === entry.packageName);
+    assert.ok(index >= 0);
+    assert.equal(entry.title, vulns[index]?.Title);
+    assert.equal(entry.description, vulns[index]?.Description);
+  }
+  const { reportToSarif } = await import("../src/domain/sarif-export.ts");
+  const report = {
+    version: 1 as const,
+    id: "octocat--hello-world" as Report["id"],
+    source: { kind: "github" as const, url: "https://github.com/octocat/hello-world", owner: "octocat", repo: "hello-world" },
+    commitSha: null,
+    scannedAt: "2026-12-17T00:00:00.000Z",
+    risk: { score: 1, label: "high" as const, counts: { critical: 0, high: 1, medium: 0, low: 0, info: 0 } },
+    engines: {
+      cfgaudit: { state: "skipped" as const, detail: "missing", durationMs: 0, findingCount: 0 },
+      zizmor: { state: "skipped" as const, detail: "missing", durationMs: 0, findingCount: 0 },
+      actionlint: { state: "skipped" as const, detail: "missing", durationMs: 0, findingCount: 0 },
+      opengrep: { state: "skipped" as const, detail: "missing", durationMs: 0, findingCount: 0 },
+      trivy: { state: "ok" as const, detail: "trivy", durationMs: 1, findingCount: 1 },
+      shellcheck: { state: "skipped" as const, detail: "missing", durationMs: 0, findingCount: 0 },
+    },
+    findings: [{
+      ...grouped,
+      explanation: { source: "fallback" as const, impact: "Impact.", fix: "Fix." },
+    }],
+    omittedFindings: 0,
+  };
+  const sarif = reportToSarif(report) as { runs: { tool: { driver: { rules: { id: string; shortDescription: { text: string } }[] } }; results: { ruleId: string }[] }[] };
+  assert.equal(sarif.runs[0]?.results.length, 194);
+  const titles = new Set((grouped.groupedCves ?? []).map((entry) => entry.title));
+  for (const rule of sarif.runs[0]?.tool.driver.rules ?? []) {
+    if (rule.id.startsWith("CVE-")) {
+      assert.equal(titles.has(rule.shortDescription.text), true);
+    }
+  }
+  for (const result of sarif.runs[0]?.results ?? []) {
+    assert.equal((grouped.groupedCves ?? []).some((entry) => entry.id === result.ruleId), true);
+  }
+  const pdf = await reportToPdf(report);
+  const document = await getDocumentProxy(new Uint8Array(pdf));
+  const { text } = await extractText(document, { mergePages: true });
+  assert.match(text, /CVE-2024-0000/);
+  assert.match(text.replace(/\s+/g, " "), /194 advisories \(193 unique IDs\)/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("grouped CVE payload clips descriptions and keeps the exact total count", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-cve-cap-"));
   fs.writeFileSync(path.join(dir, "Gemfile.lock"), "GEM\n");
@@ -488,8 +556,8 @@ test("grouped CVE payload clips descriptions and keeps the exact total count", (
   assert.ok(grouped);
   assert.equal(grouped.cveCount, MAX_GROUPED_CVES + 5);
   assert.equal(grouped.groupedCves?.length, MAX_GROUPED_CVES);
-  assert.match(grouped.title, new RegExp(`${String(MAX_GROUPED_CVES + 5)} CVEs`));
-  assert.match(grouped.message, /Showing top 40 by severity/);
+  assert.match(grouped.title, new RegExp(`${String(MAX_GROUPED_CVES + 5)} advisories`));
+  assert.match(grouped.message, new RegExp(`Showing ${String(MAX_GROUPED_CVES)} of ${String(MAX_GROUPED_CVES + 5)} advisories`));
   assert.equal(grouped.groupedCves?.[0]?.severity, "critical");
   for (const entry of grouped.groupedCves ?? []) {
     assert.equal(entry.packageName === "concurrent-ruby" ? entry.description.includes("Action Mailbox") : entry.description.includes("concurrent-ruby"), false);

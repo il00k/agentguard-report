@@ -55,6 +55,7 @@ type Finding = PromptFinding & {
   id: string;
   signal?: "high-signal" | "audit";
   cveCount?: number;
+  uniqueCveCount?: number;
   groupedCves?: GroupedCve[];
   challenge?: ChallengeVerdict;
   candidatePatch?: { patch: string; rationale: string; model: string };
@@ -904,24 +905,42 @@ function findingCard(
   card.append(el("h2", undefined, plainTitle(finding)));
   card.append(el("p", "path", `${finding.path}:${String(finding.startLine)}`));
   if ((finding.cveCount ?? 0) > 0) {
-    card.append(el("p", "cve-count", `${String(finding.cveCount)} ${finding.cveCount === 1 ? "CVE" : "CVEs"} in this grouped row`));
+    const unique = finding.uniqueCveCount ?? finding.cveCount ?? 0;
+    const count = finding.cveCount ?? 0;
+    const label = unique === count
+      ? `${String(count)} ${count === 1 ? "advisory" : "advisories"}`
+      : `${String(count)} advisories (${String(unique)} unique ${unique === 1 ? "ID" : "IDs"})`;
+    card.append(el("p", "cve-count", `${label} in this grouped row`));
   }
   if ((finding.cveCount ?? 0) > (finding.groupedCves?.length ?? 0)) {
-    card.append(el("p", "cve-truncated", `Showing top ${String(finding.groupedCves?.length ?? 0)} by severity.`));
+    card.append(el("p", "cve-truncated", `Showing ${String(finding.groupedCves?.length ?? 0)} of ${String(finding.cveCount)} advisories.`));
   }
   card.append(el("p", "scanner-finding", finding.message));
   if (finding.groupedCves && finding.groupedCves.length > 0) {
     const nested = el("details", "cve-group");
     nested.open = finding.groupedCves.length <= 8;
     const total = finding.cveCount ?? finding.groupedCves.length;
-    nested.append(el("summary", undefined, `Show ${String(finding.groupedCves.length)} of ${String(total)} grouped ${total === 1 ? "CVE" : "CVEs"}`));
-    for (const cve of finding.groupedCves) {
-      const row = el("article", "cve-entry");
-      row.append(el("p", "cve-id", `${cve.id} · ${cve.severity}`));
-      row.append(el("p", "meta", `${cve.packageName} ${cve.version}`));
-      row.append(el("p", undefined, cve.title));
-      row.append(el("p", "meta", cve.description));
-      nested.append(row);
+    nested.append(el("summary", undefined, `Show ${String(finding.groupedCves.length)} of ${String(total)} grouped ${total === 1 ? "advisory" : "advisories"}`));
+    const fill = () => {
+      if (nested.dataset.filled === "1") {
+        return;
+      }
+      nested.dataset.filled = "1";
+      for (const cve of finding.groupedCves ?? []) {
+        const row = el("article", "cve-entry");
+        row.append(el("p", "cve-id", `${cve.id} · ${cve.severity}`));
+        row.append(el("p", "meta", `${cve.packageName} ${cve.version}`));
+        row.append(el("p", undefined, cve.title));
+        row.append(el("p", "meta", cve.description));
+        if (cve.fixHint) {
+          row.append(el("p", "meta", cve.fixHint));
+        }
+        nested.append(row);
+      }
+    };
+    nested.addEventListener("toggle", fill);
+    if (nested.open) {
+      fill();
     }
     card.append(nested);
   }
