@@ -11,8 +11,9 @@ const UNQUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-
 const ENV_ASSIGN = /^(\s*(?:\d+\s+)?(?:export\s+)?)([A-Z_][A-Z0-9_]{0,127})=(?!["'$])(\S{8,})/gm;
 const ENV_KEY = /SECRET|TOKEN|PASSWORD|API_KEY/;
 const CODE_ROOT = /^(?:process\.env|os\.environ|req|res|params|body|query|headers|config|settings|this|self|env|ctx|user|input|data|args)(?:\.|\[)/;
+const BRACKET_ENV = /^(?:process\.env|import\.meta\.env|os\.environ|ENV)\[['"][^'"\]]+['"]\]/i;
 // Bare ":" is shared by YAML/config secrets and JS object literals, so only unambiguous runtime reads stay visible.
-const COLON_CODE = /^(?:process\.env\.[A-Za-z_][\w]*|import\.meta\.env\.[A-Za-z_][\w]*|os\.environ\b|os\.getenv\b|ENV\[|params(?:\[|:)|req\.(?:body|query|params|headers)\b|request\.(?:args|form|json|headers|GET|POST)\b)/i;
+const COLON_CODE = /^(?:process\.env(?:\.[A-Za-z_][\w]*|\[)|import\.meta\.env(?:\.[A-Za-z_][\w]*|\[)|os\.environ\b|os\.getenv\b|ENV\[|params(?:\[|:)|req\.(?:body|query|params|headers)\b|request\.(?:args|form|json|headers|GET|POST)\b)/i;
 const INTERPOLATION = /^\{[A-Za-z_][\w.[\]]*\}$/;
 
 function quotedLooksDynamic(value: string, quote: string): boolean {
@@ -24,17 +25,13 @@ function quotedLooksDynamic(value: string, quote: string): boolean {
 }
 
 function unquotedLooksLikeCode(value: string, prefix: string): boolean {
-  if (value.includes("${")) {
+  if (value.includes("${") || COLON_CODE.test(value) || BRACKET_ENV.test(value)) {
     return true;
   }
-  const codeAssignment = /(?:=>|:=|=)\s*$/.test(prefix);
-  if ((codeAssignment ? CODE_ROOT : COLON_CODE).test(value)) {
-    return true;
-  }
-  if (!codeAssignment) {
+  if (!/(?:=>|:=|=)\s*$/.test(prefix)) {
     return false;
   }
-  return /^[A-Za-z_][\w.]*\[[^\]]+\]/.test(value) || /^[A-Za-z_][\w.]*\(/.test(value);
+  return CODE_ROOT.test(value) || /^[A-Za-z_][\w.]*\[[^\]]+\]/.test(value) || /^[A-Za-z_][\w.]*\(/.test(value);
 }
 
 export function redactText(value: string): string {
@@ -48,11 +45,12 @@ export function redactText(value: string): string {
     }
     return `${prefix}${quote}[redacted]${quote}`;
   });
-  next = next.replace(UNQUOTED, (full, prefix: string) => {
+  next = next.replace(UNQUOTED, (full, prefix: string, offset: number, source: string) => {
     const assigned = full.slice(prefix.length);
     const trailing = /[;,]+$/.exec(assigned)?.[0] ?? "";
     const core = trailing.length === 0 ? assigned : assigned.slice(0, -trailing.length);
-    if (core === "[redacted]" || unquotedLooksLikeCode(core, prefix)) {
+    const rest = source.slice(offset + prefix.length);
+    if (core === "[redacted]" || BRACKET_ENV.test(rest) || unquotedLooksLikeCode(core, prefix)) {
       return full;
     }
     return `${prefix}[redacted]${trailing}`;
