@@ -1,0 +1,19 @@
+# Original AgentGuard Report ERB rules. MIT licensed with the repository.
+# These rules are not derived from semgrep-rules or opengrep-rules.
+rules:
+  - id: agentguard.erb-raw
+    languages: [generic]
+    severity: ERROR
+    paths:
+      include:
+        - "**/*.erb"
+    message: An ERB tag renders unescaped HTML with raw, html_safe, or <%==.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-79"
+      fix: "Render the value without raw or html_safe. Escape or sanitize it first if markup is required."
+    pattern-either:
+      - pattern-regex: '<%=[^%\n]*(\braw[\s(]|\.html_safe\b)[^\n]*?%>'
+      - pattern-regex: '<%==[^\n]*?%>'

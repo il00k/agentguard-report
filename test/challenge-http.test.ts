@@ -56,6 +56,7 @@ function sampleReport(): Report {
           mcp: ["MCP05:2025 Command Injection & Execution"],
         },
         explanation: { source: "fallback", impact: "Impact in src/handler.py at line 4.", fix: "Remove eval." },
+        signal: "high-signal",
       },
     ],
     omittedFindings: 0,
@@ -155,7 +156,7 @@ test("a challenge key is header-only, requires acknowledgement, and never lands 
       });
     }, { apiKey: execution.challengeKey?.read(), provider: "openai" });
     report.findings = challenged.findings;
-    report.challenge = { provider: "openai", model: "gpt-6.2-sol", outcome: "ok" };
+    report.challenge = { provider: "openai", model: "gpt-6.2-sol", outcome: "ok", detail: "Challenge pass: gpt-6.2-sol (ok). Original scanner findings stay visible." };
     report.remediationTarget = "codex";
     execution.onChallenge?.(challenged.use);
     return report;
@@ -255,7 +256,7 @@ test("an xAI key still works when no challenge key is sent", async () => {
     assert.equal(app.calls[0]?.byok?.read(), undefined);
     assert.equal(reusedKey, true);
     assert.equal(challengeProvider, "xai");
-    assert.equal(challengeModel, "grok-4-fast");
+    assert.equal(challengeModel, "grok-4.7");
   } finally {
     await app.close();
   }

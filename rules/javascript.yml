@@ -1,0 +1,157 @@
+# Original AgentGuard Report JavaScript/TypeScript rules. MIT licensed with the repository.
+# These rules are not derived from semgrep-rules or opengrep-rules.
+rules:
+  - id: agentguard.js-sql-concat
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A SQL string concatenates or interpolates a value. The database parses that value as syntax.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-89"
+      fix: "Use bound parameters. Keep the SQL text constant."
+    pattern-either:
+      - pattern: $DB.query("..." + $X, ...)
+      - pattern: $DB.query(`...${$X}...`, ...)
+      - pattern: $DB.execute("..." + $X, ...)
+      - pattern: $DB.execute(`...${$X}...`, ...)
+
+  - id: agentguard.js-innerhtml
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: innerHTML assigns a non-literal string. The browser parses that string as HTML.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-79"
+      fix: "Assign textContent, or sanitize with a documented HTML allowlist before writing markup."
+    patterns:
+      - pattern: $EL.innerHTML = $HTML
+      - pattern-not: $EL.innerHTML = "..."
+      - pattern-not: $EL.innerHTML = '...'
+
+  - id: agentguard.js-dangerous-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: dangerouslySetInnerHTML renders a value as HTML.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-79"
+      fix: "Render text nodes. If HTML is required, sanitize it with an allowlist first."
+    pattern-regex: "dangerouslySetInnerHTML\\s*=\\s*\\{\\{\\s*__html:"
+
+  - id: agentguard.js-path-traversal
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A filesystem path is joined from a non-literal value. A caller can escape the intended directory.
+    metadata:
+      agentguard-top10: "A01:2021 Broken Access Control"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-22"
+      fix: "Resolve the path, then refuse any result that is outside the allowed directory."
+    pattern-either:
+      - patterns:
+          - pattern: fs.readFile($JOIN, ...)
+          - metavariable-pattern:
+              metavariable: $JOIN
+              pattern: path.join(...)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: '^(?!(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\)))*\s*\)))*\s*\)\Z)'
+      - patterns:
+          - pattern: fs.readFileSync($JOIN, ...)
+          - metavariable-pattern:
+              metavariable: $JOIN
+              pattern: path.join(...)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: '^(?!(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\)))*\s*\)))*\s*\)\Z)'
+      - patterns:
+          - pattern: fs.promises.readFile($JOIN, ...)
+          - metavariable-pattern:
+              metavariable: $JOIN
+              pattern: path.join(...)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: '^(?!(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\)))*\s*\)))*\s*\)\Z)'
+      - patterns:
+          - pattern: readFile($JOIN, ...)
+          - metavariable-pattern:
+              metavariable: $JOIN
+              pattern: path.join(...)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: '^(?!(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\))(?:\s*,\s*(?:(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))|(?:[\w$]+\.)*join\s*\(\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''))(?:\s*,\s*(?:__dirname|process\.cwd\(\s*\)|(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')))*\s*\)))*\s*\)))*\s*\)))*\s*\)\Z)'
+
+  - id: agentguard.js-prototype-pollution
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Code writes or merges a __proto__ key, which can change Object.prototype.
+    metadata:
+      agentguard-top10: "A08:2021 Software and Data Integrity Failures"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-1321"
+      fix: "Reject keys named __proto__, constructor, and prototype. Copy only an allowlist of fields."
+    pattern-regex: \[['"]__proto__['"]\]|\.__proto__\b
+
+  - id: agentguard.js-md5
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: MD5 is a broken hash for passwords, tokens, or collision-resistant integrity.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-328"
+      fix: "Use a password hash such as bcrypt or Argon2. Use SHA-256 or stronger for integrity."
+    pattern-either:
+      - pattern: crypto.createHash("md5")
+      - pattern: crypto.createHash('md5')
+      - pattern: createHash("md5")
+      - pattern: createHash('md5')
+
+  - id: agentguard.js-sha1
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: SHA1 is a broken hash for passwords, tokens, or collision-resistant integrity.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-328"
+      fix: "Use SHA-256 or stronger for integrity, and a password hash for credentials."
+    pattern-either:
+      - pattern: crypto.createHash("sha1")
+      - pattern: crypto.createHash('sha1')
+      - pattern: createHash("sha1")
+      - pattern: createHash('sha1')
+
+  - id: agentguard.js-hardcoded-secret
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A password, secret, or API token is written as a string literal in source.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-798"
+      fix: "Load the secret from the environment or a secret manager. Rotate any value that was committed."
+    pattern-regex: "(?i)(password|secret|api[_-]?key|token)['\"]?\\s*[:=]\\s*(['\"])[^'\"\\s]{8,}\\2"
+
+  - id: agentguard.js-jquery
+    languages: [javascript, typescript]
+    severity: INFO
+    message: jQuery is loaded. This is an audit hint, not a confirmed vulnerability by itself.
+    metadata:
+      agentguard-top10: "A06:2021 Vulnerable and Outdated Components"
+      signal: audit
+      confidence: LOW
+      cwe: "CWE-1104"
+      fix: "Confirm the jQuery version is supported. Prefer DOM APIs when you can drop the dependency."
+    pattern-regex: "(?i)(jquery[-.][\\d.]+|from ['\\\"]jquery['\\\"]|require\\(['\\\"]jquery['\\\"]\\))"

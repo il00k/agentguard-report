@@ -43,26 +43,51 @@ export function verdictLabel(verdict: ChallengeVerdictKind): string {
 }
 
 export function challengeRejectedNote(): string {
-  return "That challenge key was rejected. Findings stay visible with an uncertain challenge verdict.";
+  return "The AI challenge pass did not run because that challenge key was rejected. Findings were not verified or cleared.";
 }
 
 export function challengeLimitedNote(): string {
-  return "The challenge provider rate-limited that key. Findings stay visible with an uncertain challenge verdict.";
+  return "The AI challenge pass did not run because the provider rate-limited that key. Findings were not verified or cleared.";
 }
 
 export function challengeUnavailableNote(): string {
-  return "The challenge request did not finish. Findings stay visible with an uncertain challenge verdict.";
+  return "The AI challenge pass did not finish. Findings were not verified or cleared.";
 }
 
 export function challengeCappedNote(): string {
-  return "The challenge pass reviewed Opengrep findings first, then kept every other engine in the budget. Remaining findings stay visible with an uncertain challenge verdict.";
+  return "The challenge pass reviewed a capped subset of findings. Remaining findings stay visible and were not verified or cleared.";
 }
+
+export function challengeUnreviewedCapNote(): string {
+  return "The AI challenge pass did not review any findings. Findings were not verified or cleared.";
+}
+
+export function challengePartialNote(reviewed: number, total: number): string {
+  return `The AI challenge pass reviewed ${String(reviewed)} of ${String(total)} findings. The rest were not verified or cleared.`;
+}
+
+export function challengeSkippedNote(reason: "missing-key" | "disabled" | "no-findings" = "missing-key"): string {
+  if (reason === "disabled") {
+    return "The AI challenge pass did not run because it is disabled in this environment. Findings were not verified or cleared.";
+  }
+  if (reason === "no-findings") {
+    return "The AI challenge pass did not run because there were no findings. This is not an all-clear.";
+  }
+  return "The AI challenge pass did not run because no challenge key was provided. Findings were not verified or cleared.";
+}
+
+const PARTIAL_NOTE = /^The AI challenge pass reviewed \d+ of \d+ findings\. The rest were not verified or cleared\.$/;
 
 export function isChallengeNote(value: string): boolean {
   return (
     value === challengeRejectedNote() ||
     value === challengeLimitedNote() ||
     value === challengeUnavailableNote() ||
-    value === challengeCappedNote()
+    value === challengeCappedNote() ||
+    value === challengeUnreviewedCapNote() ||
+    value === challengeSkippedNote("missing-key") ||
+    value === challengeSkippedNote("disabled") ||
+    value === challengeSkippedNote("no-findings") ||
+    PARTIAL_NOTE.test(value)
   );
 }

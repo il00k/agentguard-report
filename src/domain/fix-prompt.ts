@@ -13,6 +13,7 @@ export type PromptFinding = {
   owasp: { top10: string[]; llm: string[]; mcp: string[] };
   explanation: { impact: string; fix: string };
   snippet: string;
+  groupedCves?: { id: string; packageName: string; version: string; fixHint: string; title?: string; description?: string; severity?: string }[];
 };
 
 const RULE_TITLE =
@@ -99,9 +100,7 @@ export function findingFixPrompt(input: {
   const steps = fixSteps(finding.explanation.fix)
     .map((step, index) => `${String(index + 1)}. ${step}`)
     .join("\n");
-  const top = finding.owasp.top10[0] ?? "";
-  const llm = finding.owasp.llm[0] ?? "";
-  const mcp = finding.owasp.mcp[0] ?? "";
+  const categories = [...finding.owasp.top10, ...finding.owasp.llm, ...finding.owasp.mcp].filter((tag) => tag.length > 0);
   const target = remediationLabel(input.remediationTarget);
   return [
     `Fix a security finding in ${input.repoLabel}.`,
@@ -114,8 +113,9 @@ export function findingFixPrompt(input: {
     `Issue: ${plainTitle(finding)}`,
     "",
     `Why it is risky: ${whyItMatters(finding.explanation.impact)}`,
-    `OWASP: ${top}; ${llm}; ${mcp}.`,
+    `OWASP: ${categories.join("; ")}.`,
     "",
+    ...(finding.groupedCves ?? []).map((cve) => `${cve.packageName} ${cve.version}: ${cve.fixHint}`),
     "Current code:",
     finding.snippet.length > 0 ? finding.snippet : "(no snippet)",
     "",
@@ -181,6 +181,7 @@ export function reportFixPrompt(input: {
     return [
       `## ${String(index + 1)}. ${finding.severity}: ${plainTitle(finding)}`,
       `${finding.path}:${String(finding.startLine)}`,
+      ...(finding.groupedCves ?? []).map((cve) => `${cve.packageName} ${cve.version}: ${cve.fixHint}`),
       whyItMatters(finding.explanation.impact),
       steps,
     ].join("\n");

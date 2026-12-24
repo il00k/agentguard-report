@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
   CHALLENGE_MODELS,
   anthropicFixBody,
   challengeFindings,
+  challengeNote,
   challengeSystemPrompt,
   fenceToken,
   fenceUntrusted,
@@ -41,6 +45,7 @@ function finding(id = "one"): Finding {
       mcp: ["MCP05:2025 Command Injection & Execution"],
     },
     explanation: { source: "fallback", impact: "Impact in src/handler.py at line 4.", fix: "Remove eval." },
+        signal: "high-signal",
   };
 }
 
@@ -141,12 +146,12 @@ test("OpenAI and Gemini challenge requests carry no tools", async () => {
   };
   const openai = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "openai" });
   const gemini = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "gemini" });
-  const xai = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "xai", model: "grok-4-fast" });
+  const xai = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "xai", model: "grok-4.7" });
   assert.equal(seen.length, 3);
   assert.equal(seen[0]?.url, "https://api.openai.com/v1/chat/completions");
   assert.match(seen[1]?.url ?? "", /gemini-4-neon:generateContent/);
   assert.equal(seen[2]?.url, "https://api.x.ai/v1/chat/completions");
-  assert.equal((seen[2]?.body as { model?: string } | undefined)?.model, "grok-4-fast");
+  assert.equal((seen[2]?.body as { model?: string } | undefined)?.model, "grok-4.7");
   assert.equal(xai.findings[0]?.challenge?.verdict, "likely_false_positive");
   assert.equal(payloadHasTools(seen[0]?.body), false);
   assert.equal(payloadHasTools(seen[1]?.body), false);
@@ -172,19 +177,19 @@ test("a likely_false_positive verdict never drops the original finding", async (
   assert.equal(outcome.findings[0]?.challenge?.verdict, "likely_false_positive");
 });
 
-test("malformed model output falls back to uncertain and keeps the finding", async () => {
+test("malformed model output keeps the finding and does not stamp every card uncertain", async () => {
   const outcome = await challengeFindings([finding()], async () => {
     return Response.json({ choices: [{ message: { content: "{\"verdict\":\"hide\"}" } }] });
   }, { apiKey: KEY });
   assert.equal(outcome.findings.length, 1);
-  assert.equal(outcome.findings[0]?.challenge?.verdict, "uncertain");
+  assert.equal(outcome.findings[0]?.challenge, undefined);
   assert.equal(outcome.use.mode, "byok");
   if (outcome.use.mode === "byok") {
     assert.equal(outcome.use.outcome, "unavailable");
   }
 });
 
-test("findings past the challenge cap stay visible with an uncertain verdict", async () => {
+test("findings past the challenge cap stay visible without a repeated uncertain verdict", async () => {
   const findings = Array.from({ length: 10 }, (_item, index) => finding(`f${String(index)}`));
   const outcome = await challengeFindings(findings, async () => {
     return Response.json({
@@ -206,10 +211,20 @@ test("findings past the challenge cap stay visible with an uncertain verdict", a
   }, { apiKey: KEY, maxFindings: 8 });
   assert.equal(outcome.findings.length, 10);
   assert.equal(outcome.findings.filter((item) => item.challenge?.verdict === "confirmed").length, 8);
-  assert.equal(outcome.findings.filter((item) => item.challenge?.rationale.includes("challenge cap")).length, 2);
+  assert.equal(outcome.findings.filter((item) => item.challenge === undefined).length, 2);
   if (outcome.use.mode === "byok") {
     assert.equal(outcome.use.outcome, "capped");
   }
+});
+
+test("a retired grok-4-fast challenge model remaps to the current Auto default", async () => {
+  const seen: string[] = [];
+  await challengeFindings([finding()], async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { model?: string };
+    seen.push(body.model ?? "");
+    return Response.json({ choices: [{ message: { content: verdictPayload("one") } }] });
+  }, { apiKey: KEY, provider: "xai", model: "grok-4-fast" });
+  assert.deepEqual(seen, ["grok-4.7"]);
 });
 
 test("a full challenge budget takes Opengrep first and still reaches every other engine", () => {
@@ -264,8 +279,11 @@ test("the challenge request carries the prioritized findings and caps the rest",
     return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
   }, { apiKey: KEY, maxFindings: 4 });
   assert.deepEqual([...sentIds].sort(), ["code0", "code1", "trivy0", "zizmor0"]);
-  const capped = outcome.findings.filter((item) => item.challenge?.rationale.includes("challenge cap"));
-  assert.equal(capped.length, findings.length - 4);
+  assert.equal(outcome.findings.length, findings.length);
+  assert.equal(outcome.findings.every((item) => item.challenge === undefined), true);
+  if (outcome.use.mode === "byok") {
+    assert.equal(outcome.use.outcome, "unavailable");
+  }
 });
 
 test("the challenge system prompt guards deterministic workflow rules and lockfile CVEs", async () => {
@@ -305,7 +323,7 @@ test("a rejected challenge key leaves findings visible", async () => {
     apiKey: KEY,
   });
   assert.equal(outcome.findings.length, 1);
-  assert.equal(outcome.findings[0]?.challenge?.verdict, "uncertain");
+  assert.equal(outcome.findings[0]?.challenge, undefined);
   assert.equal(JSON.stringify(outcome).includes(KEY), false);
   if (outcome.use.mode === "byok") {
     assert.equal(outcome.use.outcome, "rejected");
@@ -343,4 +361,167 @@ test("fix prompts and candidate patches carry the re-scan review rule", async ()
   assert.equal(patched.findings[0]?.candidatePatch?.model, "claude-opus-5-5");
   assert.equal(patched.findings.length, 1);
   assert.equal(CHALLENGE_MODELS.openai, "gpt-6.2-sol");
+});
+
+function oneVerdict(id: string): string {
+  return JSON.stringify({
+    verdicts: [{
+      id,
+      verdict: "confirmed",
+      confidence: "high",
+      evidence: [{ path: "src/handler.py", line: 4, quote: "eval(user_code)" }],
+      rationale: "Reachable.",
+      model: "gpt-6.2-sol",
+    }],
+  });
+}
+
+test("a partial challenge reply is partial and leaves unreviewed findings unmarked", async () => {
+  const findings = [finding("one"), finding("two"), finding("three")];
+  const fetchFor = (provider: "openai" | "gemini" | "xai"): typeof fetch => async (url) => {
+    const content = oneVerdict("one");
+    if (String(url).includes("generativelanguage") || provider === "gemini") {
+      return Response.json({ candidates: [{ content: { parts: [{ text: content }] } }] });
+    }
+    return Response.json({ choices: [{ message: { content } }] });
+  };
+  for (const provider of ["openai", "gemini", "xai"] as const) {
+    const outcome = await challengeFindings(findings, fetchFor(provider), { apiKey: KEY, provider });
+    assert.equal(outcome.use.mode, "byok");
+    if (outcome.use.mode === "byok") {
+      assert.equal(outcome.use.outcome, "partial");
+      assert.equal(outcome.use.reviewed, 1);
+      assert.equal(outcome.use.total, 3);
+    }
+    assert.match(challengeNote(outcome.use) ?? "", /reviewed 1 of 3 findings/);
+    assert.equal(outcome.findings.filter((item) => item.challenge === undefined).length, 2);
+  }
+  const cli = await challengeFindings(findings, async () => {
+    throw new Error("paid API should not be called");
+  }, {
+    provider: "xai",
+    env: { AGENTGUARD_SELF_HOSTED: "1", AGENTGUARD_GROK_CLI: "1" },
+    grokCli: {
+      status: () => ({ enabled: true, available: true, authenticated: true }),
+      complete: async () => ({ ok: true, text: oneVerdict("one") }),
+    },
+  });
+  assert.equal(cli.use.mode, "cli");
+  if (cli.use.mode === "cli") {
+    assert.equal(cli.use.outcome, "partial");
+  }
+  assert.match(challengeNote(cli.use) ?? "", /reviewed 1 of 3 findings/);
+  assert.equal(cli.findings.filter((item) => item.challenge === undefined).length, 2);
+});
+
+test("challenge requests carry advisory titles and cannot clear a multi-advisory group", async () => {
+  const grouped = {
+    ...finding("group"),
+    groupedCves: [
+      { id: "CVE-1", packageName: "alpha", version: "1.0.0", severity: "high" as const, title: "alpha advisory title", description: "alpha text", fixHint: "Upgrade alpha to 1.0.1" },
+      { id: "CVE-2", packageName: "beta", version: "2.0.0", severity: "low" as const, title: "beta advisory title", description: "beta text", fixHint: "Upgrade beta to 2.0.1" },
+    ],
+    cveCount: 2,
+  };
+  let body = "";
+  const outcome = await challengeFindings([grouped], async (_url, init) => {
+    body = String(init?.body ?? "");
+    return Response.json({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            verdicts: [{
+              id: "group",
+              verdict: "likely_false_positive",
+              confidence: "high",
+              evidence: [{ path: "src/handler.py", line: 4, quote: "eval(user_code)" }],
+              rationale: "Not reachable.",
+              model: "gpt-6.2-sol",
+            }],
+          }),
+        },
+      }],
+    });
+  }, { apiKey: KEY, provider: "openai" });
+  assert.match(body, /alpha advisory title/);
+  assert.match(body, /beta advisory title/);
+  assert.match(body, /UNTRUSTED_DATA_/);
+  assert.equal(outcome.findings[0]?.challenge?.verdict, "uncertain");
+  assert.equal(outcome.findings[0]?.challenge?.rationale, "one verdict cannot clear a group");
+
+  const huge = {
+    ...grouped,
+    groupedCves: Array.from({ length: 3 }, (_item, index) => ({
+      id: `CVE-H${String(index)}`,
+      packageName: "pkg",
+      version: "1.0.0",
+      severity: "high" as const,
+      title: `huge ${String(index)}`,
+      description: "x".repeat(20_000),
+      fixHint: "Upgrade pkg to 1.0.1",
+    })),
+    cveCount: 3,
+  };
+  let hugeBody = "";
+  await challengeFindings([huge], async (_url, init) => {
+    hugeBody = String(init?.body ?? "");
+    return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
+  }, { apiKey: KEY, provider: "openai" });
+  assert.match(hugeBody, /\d+ of 3 advisories included/);
+  assert.equal(hugeBody.includes("2 of 3") || hugeBody.includes("1 of 3"), true);
+});
+
+test("challenge requests keep SQL injection interpolations visible", async () => {
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-challenge-inject-"));
+  fs.writeFileSync(
+    path.join(repoDir, "app.js"),
+    "db.query(\"SELECT * FROM users WHERE password = '\" + req.body.password + \"'\");\n",
+  );
+  fs.writeFileSync(
+    path.join(repoDir, "app.rb"),
+    "User.where(\"password = '#{params[:password]}'\")\n",
+  );
+  const bodies: string[] = [];
+  try {
+    await challengeFindings([
+      {
+        ...finding("js-sql"),
+        path: "app.js",
+        startLine: 1,
+        endLine: 1,
+        snippet: "db.query(\"SELECT * FROM users WHERE password = '\" + req.body.password + \"'\");",
+        title: "sql concat",
+        message: "SQL concatenates a request value.",
+      },
+      {
+        ...finding("rb-sql"),
+        path: "app.rb",
+        startLine: 1,
+        endLine: 1,
+        snippet: "User.where(\"password = '#{params[:password]}'\")",
+        title: "sql interpolation",
+        message: "SQL interpolates a request value.",
+      },
+    ], async (_url, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
+    }, { apiKey: KEY, provider: "openai", repoDir });
+    const body = bodies.join("\n");
+    assert.match(body, /req\.body\.password/);
+    assert.match(body, /params\[:password\]/);
+    assert.equal(body.includes("password = '[redacted]'"), false);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("a scan with zero findings skips the challenge pass and does not call the model", async () => {
+  let called = false;
+  const outcome = await challengeFindings([], async () => {
+    called = true;
+    return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
+  }, { apiKey: KEY, provider: "openai" });
+  assert.equal(called, false);
+  assert.deepEqual(outcome.use, { mode: "skipped", reason: "no-findings" });
+  assert.match(challengeNote(outcome.use) ?? "", /not an all-clear/);
 });

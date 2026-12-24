@@ -36,6 +36,7 @@ function finding(overrides: Partial<Finding> & Pick<Finding, "id" | "title" | "s
       mcp: ["MCP05:2025 Command Injection & Execution"],
     },
     explanation: { source: "fallback", impact: "Request input reaches eval.", fix: "Replace eval with a parser." },
+        signal: "high-signal",
     ...overrides,
   };
 }

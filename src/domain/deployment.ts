@@ -1,5 +1,6 @@
 import type { ChallengeProvider } from "./challenge-copy.ts";
 import { isChallengeProvider } from "./challenge-copy.ts";
+import { DEFAULT_GROK_MODEL, resolveGrokModel } from "./models.ts";
 
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 
@@ -69,8 +70,12 @@ function envModel(env: NodeJS.ProcessEnv, name: string, fallback: string): strin
   return parseModelId(env[name]) ?? fallback;
 }
 
+function envGrokModel(env: NodeJS.ProcessEnv): string {
+  return resolveGrokModel(parseModelId(env.XAI_MODEL) ?? DEFAULT_GROK_MODEL);
+}
+
 export function deploymentModels(env: NodeJS.ProcessEnv = process.env): DeploymentModels {
-  const grok = envModel(env, "XAI_MODEL", "grok-4-fast");
+  const grok = envGrokModel(env);
   if (!selfHosted(env)) {
     return {
       grok,

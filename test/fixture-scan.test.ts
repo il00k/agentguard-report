@@ -24,8 +24,19 @@ test("fixture scan covers planted agent, CI, code, dependency, and shell issues"
   assert.equal(report.id, ".sample--planted-agent");
   for (const finding of report.findings) {
     assert.ok(finding.owasp.top10.length > 0);
-    assert.ok(finding.owasp.llm.length > 0);
-    assert.ok(finding.owasp.mcp.length > 0);
+    const aiFinding = finding.engines.includes("cfgaudit")
+      || finding.path.includes("AGENTS.md")
+      || finding.path.includes(".claude")
+      || finding.path.includes("SKILL.md")
+      || finding.path.includes(".mcp")
+      || finding.rules.some((rule) => rule.includes("llm") || rule.includes("prompt") || rule.includes("instruction-override"));
+    if (aiFinding) {
+      assert.ok(finding.owasp.llm.length > 0);
+      assert.ok(finding.owasp.mcp.length > 0);
+    } else {
+      assert.equal(finding.owasp.llm.length, 0);
+      assert.equal(finding.owasp.mcp.length, 0);
+    }
     assert.match(finding.explanation.impact, new RegExp(finding.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.match(finding.explanation.fix, /\S/);
   }

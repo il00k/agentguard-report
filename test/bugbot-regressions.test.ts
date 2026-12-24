@@ -6,7 +6,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { isSecretPath } from "../src/boundary/redact.ts";
 import { parsePublicGitHubRepo } from "../src/boundary/github-url.ts";
+import { readChallengeEvidence } from "../src/boundary/challenge-evidence.ts";
 import { readSnippet } from "../src/boundary/snippet.ts";
+import { explainFindings } from "../src/domain/explain.ts";
 import { reportIdFor, type Report } from "../src/domain/model.ts";
 import { scoreRisk } from "../src/domain/risk.ts";
 import { createApp } from "../src/http/server.ts";
@@ -34,6 +36,49 @@ test("secret-file snippets include dotenv variants", () => {
   assert.equal(isSecretPath(".env.local"), true);
   assert.equal(isSecretPath("config/.env.production"), true);
   assert.equal(isSecretPath("src/environment.ts"), false);
+});
+
+test("a snippet masks multi-line SQL concatenation and still names the finding line", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-sql-"));
+  fs.writeFileSync(path.join(dir, "app.js"), [
+    `query = "SELECT * FROM users`,
+    "  FROM accounts",
+    "  JOIN roles",
+    `WHERE password = "+req.body["password"]+" AND x=1"`,
+    "",
+  ].join("\n"));
+  const snippet = readSnippet(dir, "app.js", 4, 4);
+  assert.match(snippet, /WHERE password = "\[redacted\]"/);
+  assert.doesNotMatch(snippet, /req\.body/);
+  const evidence = readChallengeEvidence(dir, {
+    path: "app.js",
+    startLine: 4,
+    endLine: 4,
+    title: "sql",
+    message: "concat",
+  });
+  assert.match(evidence, /WHERE password = "\[redacted\]"/);
+  assert.doesNotMatch(evidence, /req\.body/);
+  let sent = "";
+  await explainFindings([{
+    id: "sql",
+    title: "sql",
+    message: "concat",
+    path: "app.js",
+    startLine: 4,
+    severity: "high",
+    rules: ["agentguard.sql"],
+    owasp: { top10: ["A03:2021 Injection"], llm: [], mcp: [] },
+    fixHint: "Use a parameter.",
+    snippet,
+  }], { XAI_API_KEY: "server-key-not-used-0001" }, async (_url, init) => {
+    sent = String(init?.body);
+    return Response.json({ choices: [{ message: { content: "{\"findings\":[]}" } }] });
+  });
+  assert.match(sent, /sql/);
+  assert.match(sent, /app\.js/);
+  assert.match(sent, /\[redacted\]/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("a snippet keeps the original line after a multiline private key", () => {

@@ -50,6 +50,7 @@ function sampleReport(): Report {
           mcp: ["MCP05:2025 Command Injection & Execution"],
         },
         explanation: { source: "fallback", impact: "Impact in src/handler.py at line 4.", fix: "Remove eval." },
+        signal: "high-signal",
       },
     ],
     omittedFindings: 0,
@@ -230,6 +231,18 @@ test("the HTTP API rejects a non-GitHub URL and serves a stored report", async (
   assert.equal(got.headers.get("cache-control"), "no-store");
   const body: unknown = await got.json();
   assert.equal(parseReport(body)?.id, report.id);
+  const partial = parseReport({
+    ...report,
+    challenge: {
+      provider: "openai",
+      model: "gpt-6.2-sol",
+      outcome: "partial",
+      reviewed: 1,
+      total: 3,
+    },
+  });
+  assert.equal(partial?.challenge?.outcome, "partial");
+  assert.match(partial?.challenge?.detail ?? "", /not verified or cleared/);
   const sarif = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${report.id}/export.sarif`, {
     headers: { cookie: `${SESSION_COOKIE}=${saved.tokenHex}` },
   });
@@ -762,7 +775,7 @@ test("health reports hosted Auto defaults and a seeded synthetic sample", { time
     };
     assert.equal(body.demoEnabled, true);
     assert.equal(body.selfHosted, false);
-    assert.equal(body.models?.grok, "grok-4-fast");
+    assert.equal(body.models?.grok, "grok-4.7");
     assert.equal(body.models?.challengeProvider, "xai");
     assert.deepEqual(body.grokCli, { enabled: false });
     const sample = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${SAMPLE_REPORT_ID}`);

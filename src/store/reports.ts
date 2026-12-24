@@ -6,13 +6,17 @@ import {
   isEngineId,
   isReportId,
   isSeverity,
+  isSignalTier,
+  type AiConfigStatus,
   type CandidatePatch,
   type ChallengeEvidence,
   type ChallengePass,
   type ChallengeVerdict,
+  type DependencyRef,
   type EngineId,
   type EngineStatus,
   type Finding,
+  type GroupedCve,
   type Report,
   type ReportId,
   type ReportSource,
@@ -51,6 +55,10 @@ export type ReportStore = {
 
 function isNonEmptyStrings(value: unknown): value is [string, ...string[]] {
   return Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string" && item.length > 0);
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 function parseSource(value: unknown): ReportSource | undefined {
@@ -124,9 +132,10 @@ function parseFinding(value: unknown): Finding | undefined {
   if (!isRecord(owasp) || !isRecord(explanation)) {
     return undefined;
   }
-  if (!isNonEmptyStrings(owasp.top10) || !isNonEmptyStrings(owasp.llm) || !isNonEmptyStrings(owasp.mcp)) {
+  if (!isNonEmptyStrings(owasp.top10) || !isStringList(owasp.llm) || !isStringList(owasp.mcp)) {
     return undefined;
   }
+  const signal = typeof value.signal === "string" && isSignalTier(value.signal) ? value.signal : "high-signal";
   const source = explanation.source;
   const impact = readString(explanation, "impact");
   const fix = readString(explanation, "fix");
@@ -153,8 +162,83 @@ function parseFinding(value: unknown): Finding | undefined {
     snippet,
     owasp: { top10: owasp.top10, llm: owasp.llm, mcp: owasp.mcp },
     explanation: { source, impact, fix },
+    signal,
+    ...optionalDependencyRefs(value.dependencyRefs),
+    ...optionalGroupedCves(value.groupedCves, value.cveCount, value.uniqueCveCount),
     ...optionalChallenge(value.challenge),
     ...optionalPatch(value.candidatePatch),
+  };
+}
+
+function parseDependencyRef(value: unknown): DependencyRef | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const name = readString(value, "name");
+  const version = readString(value, "version");
+  if (name === undefined || version === undefined) {
+    return undefined;
+  }
+  return { name, version };
+}
+
+function optionalDependencyRefs(value: unknown): { dependencyRefs?: DependencyRef[] } {
+  if (!Array.isArray(value)) {
+    return {};
+  }
+  const refs: DependencyRef[] = [];
+  for (const item of value) {
+    const parsed = parseDependencyRef(item);
+    if (parsed) {
+      refs.push(parsed);
+    }
+  }
+  return refs.length > 0 ? { dependencyRefs: refs } : {};
+}
+
+function parseGroupedCve(value: unknown): GroupedCve | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const id = readString(value, "id");
+  const packageName = readString(value, "packageName");
+  const version = readString(value, "version");
+  const severity = readString(value, "severity");
+  const title = readString(value, "title");
+  const description = readString(value, "description");
+  const fixHint = readString(value, "fixHint") ?? "";
+  if (
+    id === undefined ||
+    packageName === undefined ||
+    version === undefined ||
+    severity === undefined ||
+    !isSeverity(severity) ||
+    title === undefined ||
+    description === undefined
+  ) {
+    return undefined;
+  }
+  return { id, packageName, version, severity, title, description, fixHint };
+}
+
+function optionalGroupedCves(value: unknown, count: unknown, unique: unknown): { groupedCves?: GroupedCve[]; cveCount?: number; uniqueCveCount?: number } {
+  if (!Array.isArray(value)) {
+    return {};
+  }
+  const grouped: GroupedCve[] = [];
+  for (const item of value) {
+    const parsed = parseGroupedCve(item);
+    if (parsed) {
+      grouped.push(parsed);
+    }
+  }
+  if (grouped.length === 0) {
+    return {};
+  }
+  return {
+    groupedCves: grouped,
+    cveCount: typeof count === "number" ? count : grouped.length,
+    ...(typeof unique === "number" ? { uniqueCveCount: unique } : {}),
   };
 }
 
@@ -240,11 +324,35 @@ function parseChallengePass(value: unknown): ChallengePass | undefined {
     provider === undefined ||
     !isChallengeProvider(provider) ||
     model === undefined ||
-    (outcome !== "ok" && outcome !== "rejected" && outcome !== "rate-limited" && outcome !== "unavailable" && outcome !== "capped")
+    (outcome !== "ok" && outcome !== "rejected" && outcome !== "rate-limited" && outcome !== "unavailable" && outcome !== "capped" && outcome !== "partial" && outcome !== "skipped")
   ) {
     return undefined;
   }
-  return { provider, model, outcome };
+  const detail = readString(value, "detail") ?? (outcome === "ok"
+    ? `${model} (${outcome})`
+    : `${model} (${outcome}). Findings were not verified or cleared.`);
+  const reviewed = typeof value.reviewed === "number" ? value.reviewed : undefined;
+  const total = typeof value.total === "number" ? value.total : undefined;
+  return {
+    provider,
+    model,
+    outcome,
+    detail,
+    ...(reviewed === undefined ? {} : { reviewed }),
+    ...(total === undefined ? {} : { total }),
+  };
+}
+
+function parseAiConfig(value: unknown): AiConfigStatus | undefined {
+  if (!isRecord(value) || typeof value.found !== "boolean" || !Array.isArray(value.files)) {
+    return undefined;
+  }
+  const files = value.files.filter((item): item is string => typeof item === "string");
+  const statusLine = readString(value, "statusLine");
+  if (statusLine === undefined) {
+    return undefined;
+  }
+  return { found: value.found, files, statusLine };
 }
 
 function emptyCounts(): Record<Severity, number> {
@@ -322,6 +430,10 @@ export function parseReport(value: unknown): Report | undefined {
   const challenge = parseChallengePass(value.challenge);
   if (challenge) {
     report.challenge = challenge;
+  }
+  const aiConfig = parseAiConfig(value.aiConfig);
+  if (aiConfig) {
+    report.aiConfig = aiConfig;
   }
   const remediationTarget = readString(value, "remediationTarget");
   if (remediationTarget !== undefined && isRemediationTarget(remediationTarget)) {

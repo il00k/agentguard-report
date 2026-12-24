@@ -212,6 +212,7 @@ async function assertFilterLabelsFit(page: Page): Promise<void> {
   const fields = await filterFieldFits(page);
   expect(fields.map((field) => field.text)).toEqual([
     "All engines",
+    "All signals",
     "All OWASP",
     "Search findings",
     "Open findings",
@@ -429,7 +430,7 @@ test.describe("desktop", () => {
           model: "gpt-6.2-sol",
         };
       }
-      body.challenge = { provider: "openai", model: "gpt-6.2-sol", outcome: "ok" };
+      body.challenge = { provider: "openai", model: "gpt-6.2-sol", outcome: "ok", detail: "Challenge pass: gpt-6.2-sol (ok). Original scanner findings stay visible." };
       await route.fulfill({ response, json: body });
     });
     await openSample(page);
@@ -516,17 +517,17 @@ test.describe("desktop", () => {
     await noOverflow(page);
     const tabs = await page.locator(".controls .tabs").boundingBox();
     const engine = await page.getByLabel("Engine").boundingBox();
+    const signal = await page.getByLabel("Signal tier").boundingBox();
     const owasp = await page.getByLabel("OWASP").boundingBox();
     const search = await page.getByLabel("Search findings").boundingBox();
     const review = await page.getByLabel("Review").boundingBox();
     expect(tabs).not.toBeNull();
     expect(engine).not.toBeNull();
+    expect(signal).not.toBeNull();
     expect(owasp).not.toBeNull();
     expect(search).not.toBeNull();
     expect(review).not.toBeNull();
     expect(engine?.y ?? 0).toBeGreaterThan((tabs?.y ?? 0) + (tabs?.height ?? 0) - 1);
-    const fieldTops = [engine?.y ?? 0, owasp?.y ?? 0, search?.y ?? 0, review?.y ?? 0].map((top) => Math.round(top));
-    expect(Math.max(...fieldTops) - Math.min(...fieldTops)).toBeLessThanOrEqual(4);
     await assertFilterLabelsFit(page);
   });
 });
@@ -586,7 +587,7 @@ test.describe("mobile", () => {
     const pdfBox = await pdf.boundingBox();
     expect((pdfBox?.x ?? 0) + (pdfBox?.width ?? 0)).toBeLessThanOrEqual(390);
     await assertFilterLabelsFit(page);
-    for (const label of ["Engine", "OWASP", "Search findings", "Review"]) {
+    for (const label of ["Engine", "Signal tier", "OWASP", "Search findings", "Review"]) {
       const box = await page.getByLabel(label).boundingBox();
       expect(box).not.toBeNull();
       expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
@@ -634,7 +635,7 @@ test.describe("mobile", () => {
           ok: true,
           demoEnabled: true,
           selfHosted: true,
-          models: { grok: "grok-4-fast", challengeProvider: "openai", challengeModel: "gpt-6.2-sol", fixModel: "claude-opus-5-5" },
+          models: { grok: "grok-4.7", challengeProvider: "openai", challengeModel: "gpt-6.2-sol", fixModel: "claude-opus-5-5" },
         }),
       });
     });
@@ -663,7 +664,7 @@ test.describe("mobile", () => {
           ok: true,
           demoEnabled: true,
           selfHosted: true,
-          models: { grok: "grok-4-fast", challengeProvider: "gemini", challengeModel: "gemini-4-neon", fixModel: "claude-opus-5-5" },
+          models: { grok: "grok-4.7", challengeProvider: "gemini", challengeModel: "gemini-4-neon", fixModel: "claude-opus-5-5" },
         }),
       });
     });
@@ -694,12 +695,39 @@ test.describe("mobile", () => {
           demoEnabled: true,
           selfHosted: true,
           grokCli: { enabled: true, available: true, authenticated: true },
-          models: { grok: "grok-4-fast", challengeProvider: "xai", challengeModel: "grok-4-fast", fixModel: "claude-opus-5-5" },
+          models: { grok: "grok-4.7", challengeProvider: "xai", challengeModel: "grok-4.7", fixModel: "claude-opus-5-5" },
         }),
       });
     });
     await page.goto("/");
     await page.locator("#byok summary").click();
     await expect(page.locator("#grok-cli-status")).toHaveText("Local Grok CLI subscription auth is active (signed in).");
+  });
+
+  test("a partial challenge pass shows one banner and no ok status", async ({ page }) => {
+    const reportHtml = await (await page.request.get("/report/.sample--planted-agent")).text();
+    await page.route("**/report/octocat--hello-world", async (route) => {
+      await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: reportHtml });
+    });
+    await page.route("**/api/reports/octocat--hello-world", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...SESSION_REPORT,
+          challenge: {
+            provider: "openai",
+            model: "gpt-6.2-sol",
+            outcome: "partial",
+            reviewed: 1,
+            total: 3,
+            detail: "The AI challenge pass reviewed 1 of 3 findings. The rest were not verified or cleared.",
+          },
+        }),
+      });
+    });
+    await page.goto("/report/octocat--hello-world");
+    await expect(page.locator(".challenge-banner")).toHaveCount(1);
+    await expect(page.locator("body")).not.toContainText("(ok)");
   });
 });

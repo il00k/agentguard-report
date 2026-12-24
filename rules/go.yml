@@ -1,0 +1,173 @@
+# Original AgentGuard Report Go rules. MIT licensed with the repository.
+# These rules are not derived from semgrep-rules or opengrep-rules.
+rules:
+  - id: agentguard.go-sql-sprintf
+    languages: [go]
+    severity: ERROR
+    message: A SQL string is built with fmt.Sprintf or concatenation. The database parses that value as syntax.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-89"
+      fix: "Pass bound parameters to Query or Exec. Keep the SQL text constant."
+    pattern-either:
+      - pattern: $DB.Query(fmt.Sprintf("...", ...), ...)
+      - pattern: $DB.Exec(fmt.Sprintf("...", ...), ...)
+      - pattern: $DB.QueryRow(fmt.Sprintf("...", ...), ...)
+      - pattern: $DB.Query("..." + $X, ...)
+
+  - id: agentguard.go-exec-command
+    languages: [go]
+    severity: ERROR
+    message: exec.Command is called with a non-literal argument, or with bash -c and a constructed string.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-78"
+      fix: "Call a fixed executable with separate arguments. Do not pass request data through a shell."
+    pattern-either:
+      - patterns:
+          - pattern: exec.Command("bash", "-c", $CMD, ...)
+          - pattern-not: exec.Command("bash", "-c", "...", ...)
+      - patterns:
+          - pattern: exec.Command("sh", "-c", $CMD, ...)
+          - pattern-not: exec.Command("sh", "-c", "...", ...)
+      - patterns:
+          - pattern: exec.Command($BIN, ...)
+          - pattern-not: exec.Command("...", ...)
+
+  - id: agentguard.go-ssrf
+    languages: [go]
+    severity: WARNING
+    message: An HTTP client fetches a URL that is not a string literal. A caller can point it at an internal service.
+    metadata:
+      agentguard-top10: "A10:2021 Server-Side Request Forgery"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-918"
+      fix: "Allow only HTTPS URLs on hosts you named. Refuse loopback, link-local, and raw IP targets."
+    pattern-either:
+      - patterns:
+          - pattern: http.Get($URL)
+          - pattern-not: http.Get("...")
+      - patterns:
+          - pattern: http.Head($URL)
+          - pattern-not: http.Head("...")
+      - patterns:
+          - pattern: http.Post($URL, ...)
+          - pattern-not: http.Post("...", ...)
+      - patterns:
+          - pattern: http.DefaultClient.Get($URL)
+          - pattern-not: http.DefaultClient.Get("...")
+      - patterns:
+          - pattern: $CLIENT.Get($URL)
+          - pattern-not: $CLIENT.Get("...")
+          - pattern-either:
+              - pattern-inside: |
+                  $CLIENT := &http.Client{...}
+                  ...
+              - pattern-inside: |
+                  $CLIENT := http.Client{...}
+                  ...
+              - pattern-inside: |
+                  func $F(..., $CLIENT *http.Client, ...) { ... }
+
+  - id: agentguard.go-path-join
+    languages: [go]
+    severity: ERROR
+    message: A filesystem path is joined from a non-literal value and then opened.
+    metadata:
+      agentguard-top10: "A01:2021 Broken Access Control"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-22"
+      fix: "Clean the path and refuse any result outside the allowed directory."
+    pattern-either:
+      - patterns:
+          - pattern: os.Open($JOIN)
+          - metavariable-pattern:
+              metavariable: $JOIN
+              pattern: filepath.Join(...)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: "^(?!(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\)))*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\)))*\\s*\\)))*\\s*\\)\\Z)"
+      - patterns:
+          - pattern: os.ReadFile($JOIN)
+          - metavariable-pattern:
+              metavariable: $JOIN
+              pattern: filepath.Join(...)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: "^(?!(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\)))*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\)))*\\s*\\)))*\\s*\\)\\Z)"
+      - patterns:
+          - pattern: ioutil.ReadFile($JOIN)
+          - metavariable-pattern:
+              metavariable: $JOIN
+              pattern: filepath.Join(...)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: "^(?!(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\)))*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\))(?:\\s*,\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|(?:[\\w]+\\.)*Join\\s*\\(\\s*\"(?:\\\\.|[^\"\\\\])*\"(?:\\s*,\\s*\"(?:\\\\.|[^\"\\\\])*\")*\\s*\\)))*\\s*\\)))*\\s*\\)))*\\s*\\)\\Z)"
+
+  - id: agentguard.go-md5
+    languages: [go]
+    severity: WARNING
+    message: MD5 is a broken hash for passwords, tokens, or collision-resistant integrity.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-328"
+      fix: "Use a password hash such as bcrypt or Argon2. Use SHA-256 or stronger for integrity."
+    pattern: md5.New(...)
+
+  - id: agentguard.go-md5-sum
+    languages: [go]
+    severity: WARNING
+    message: md5.Sum is a broken hash for passwords, tokens, or collision-resistant integrity.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-328"
+      fix: "Use SHA-256 or stronger for integrity, and a password hash for credentials."
+    pattern: md5.Sum(...)
+
+  - id: agentguard.go-sha1
+    languages: [go]
+    severity: WARNING
+    message: SHA1 is a broken hash for passwords, tokens, or collision-resistant integrity.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-328"
+      fix: "Use SHA-256 or stronger for integrity, and a password hash for credentials."
+    pattern-either:
+      - pattern: sha1.New(...)
+      - pattern: sha1.Sum(...)
+
+  - id: agentguard.go-insecure-tls
+    languages: [go]
+    severity: ERROR
+    message: TLS certificate verification is turned off with InsecureSkipVerify.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-295"
+      fix: "Leave InsecureSkipVerify false. Pin a private CA in RootCAs when you must use an internal issuer."
+    pattern: "InsecureSkipVerify: true"
+
+  - id: agentguard.go-hardcoded-secret
+    languages: [go]
+    severity: ERROR
+    message: A password, secret, or API token is written as a string literal in source.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-798"
+      fix: "Load the secret from the environment or a secret manager. Rotate any value that was committed."
+    pattern-regex: "(?i)(password|secret|api[_-]?key|token)['\"]?\\s*[:=]\\s*(['\"])[^'\"\\s]{8,}\\2"

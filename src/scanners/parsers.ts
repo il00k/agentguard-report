@@ -1,6 +1,6 @@
 import { toRepoPath } from "../boundary/snippet.ts";
 import { isRecord, parseJsonText, readNumber, readString } from "../boundary/json.ts";
-import { emptyHints, type EngineId, type RawFinding, type Severity } from "../domain/model.ts";
+import { emptyHints, isSignalTier, type EngineId, type GroupedCve, type RawFinding, type Severity } from "../domain/model.ts";
 
 function lineOf(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value) || value < 1) {
@@ -46,6 +46,7 @@ function baseFinding(input: {
   endLine: number;
   fixHint?: string;
   hints?: RawFinding["hints"];
+  cve?: GroupedCve;
 }): RawFinding {
   return {
     engine: input.engine,
@@ -58,6 +59,7 @@ function baseFinding(input: {
     endLine: Math.max(input.startLine, input.endLine),
     fixHint: input.fixHint ?? "",
     hints: input.hints ?? emptyHints(),
+    ...(input.cve === undefined ? {} : { cve: input.cve }),
   };
 }
 
@@ -243,6 +245,14 @@ function metaStrings(metadata: unknown, key: string): string[] {
   return typeof value === "string" && value.length > 0 ? [value] : [];
 }
 
+function metaSignal(metadata: unknown): RawFinding["hints"]["signal"] {
+  if (!isRecord(metadata)) {
+    return undefined;
+  }
+  const value = metadata.signal ?? metadata["agentguard-signal"];
+  return typeof value === "string" && isSignalTier(value) ? value : undefined;
+}
+
 export function parseOpengrep(stdout: string, repoDir: string): RawFinding[] | undefined {
   const parsed = parseJsonText(stdout);
   if (!isRecord(parsed) || !Array.isArray(parsed.results)) {
@@ -284,6 +294,7 @@ export function parseOpengrep(stdout: string, repoDir: string): RawFinding[] | u
           top10: metaStrings(metadata, "agentguard-top10"),
           llm: metaStrings(metadata, "agentguard-llm"),
           mcp: metaStrings(metadata, "agentguard-mcp"),
+          signal: metaSignal(metadata),
         },
       }),
     );
@@ -332,17 +343,30 @@ function pushVulns(findings: RawFinding[], value: unknown, repoPath: string): vo
     const installed = readString(item, "InstalledVersion") ?? "";
     const fixed = readString(item, "FixedVersion");
     const title = readString(item, "Title") ?? id;
+    const description = clip(readString(item, "Description") ?? title, 400);
+    const severity = severityFrom(readString(item, "Severity"), TEXT_SEVERITY, "medium");
+    const fixHint = fixed ? `Upgrade ${pkg} to ${fixed}.` : `Upgrade ${pkg} to a version that fixes ${id}.`;
     findings.push(
       baseFinding({
         engine: "trivy",
         ruleId: id,
         title,
         message: `${pkg} ${installed} is flagged as ${id}. ${title}`,
-        severity: severityFrom(readString(item, "Severity"), TEXT_SEVERITY, "medium"),
+        severity,
         path: repoPath,
         startLine: 1,
         endLine: 1,
-        fixHint: fixed ? `Upgrade ${pkg} to ${fixed}.` : `Upgrade ${pkg} to a version that fixes ${id}.`,
+        fixHint,
+        hints: { top10: [], llm: [], mcp: [], signal: "high-signal" },
+        cve: {
+          id,
+          packageName: pkg,
+          version: installed,
+          severity,
+          title,
+          description,
+          fixHint,
+        },
       }),
     );
   }

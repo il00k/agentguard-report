@@ -4,7 +4,9 @@ import path from "node:path";
 import { BYOK_CAPS, ByokRunCanceled, type GrokUse, type KeyLease } from "../domain/byok.ts";
 import {
   CHALLENGE_CAPS,
+  CHALLENGE_MODELS,
   challengeFindings,
+  challengePassFrom,
   challengeProviderFrom,
   generateCandidatePatches,
   remediationTargetFrom,
@@ -15,7 +17,9 @@ import {
 } from "../domain/challenge.ts";
 import { explainFindings, type ExplainInput } from "../domain/explain.ts";
 import { ENGINE_IDS, reportIdFor, type EngineId, type EngineStatus, type Finding, type Report, type ReportSource } from "../domain/model.ts";
+import { DEFAULT_GROK_MODEL } from "../domain/models.ts";
 import { normalizeFindings } from "../domain/normalize.ts";
+import { detectAiConfig } from "./ai-surface.ts";
 import { scoreRisk } from "../domain/risk.ts";
 import { failed, type ScanContext } from "../scanners/plugin.ts";
 import { scannerPlugins } from "../scanners/registry.ts";
@@ -156,7 +160,9 @@ export async function scanDirectory(input: {
         snippet: finding.snippet,
         owasp: finding.owasp,
         explanation,
+        signal: finding.signal,
         ...(finding.dependencyRefs === undefined ? {} : { dependencyRefs: finding.dependencyRefs }),
+        ...(finding.groupedCves === undefined ? {} : { groupedCves: finding.groupedCves, cveCount: finding.cveCount, uniqueCveCount: finding.uniqueCveCount }),
       };
     });
     const challengeSecret = input.challengeKey?.read();
@@ -197,13 +203,13 @@ export async function scanDirectory(input: {
       findings,
       omittedFindings: normalized.omittedFindings,
     };
-    if (challenged.use.mode === "byok" || challenged.use.mode === "cli") {
-      report.challenge = {
-        provider: challenged.use.provider,
-        model: challenged.use.model,
-        outcome: challenged.use.outcome,
-      };
-    }
+    const challengeProvider = input.challengeProvider ?? "xai";
+    report.challenge = challengePassFrom(
+      challenged.use,
+      input.challengeModel ?? (challengeProvider === "xai" ? DEFAULT_GROK_MODEL : CHALLENGE_MODELS[challengeProvider]),
+      challengeProvider,
+    );
+    report.aiConfig = detectAiConfig(input.repoDir);
     if (remediationTarget) {
       report.remediationTarget = remediationTarget;
     }

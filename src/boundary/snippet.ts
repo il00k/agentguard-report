@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { isSecretPath, redactPreservingLines, redactText } from "./redact.ts";
+import { isSecretPath, redactPreservingLines } from "./redact.ts";
 
 const MAX_LINES = 12;
 const MAX_LINE = 240;
@@ -78,5 +78,5 @@ export function readSnippet(repoDir: string, repoPath: string, startLine: number
   const from = Math.max(1, start - 2);
   const to = Math.min(lines.length, Math.max(end + 2, from + MAX_LINES - 1));
   const slice = lines.slice(from - 1, Math.min(to, from - 1 + MAX_LINES));
-  return redactText(slice.map((line, index) => numberedLine(from + index, line)).join("\n"));
+  return slice.map((line, index) => numberedLine(from + index, line)).join("\n");
 }

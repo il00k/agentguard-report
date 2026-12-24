@@ -3,6 +3,7 @@ import { scrubText, type GrokUse } from "./byok.ts";
 import { grokCliEnabled } from "./deployment.ts";
 import { createGrokCli, jsonFromGrokCliText, type GrokCliClient } from "./grok-cli.ts";
 import type { Explanation, OwaspTags, Severity } from "./model.ts";
+import { DEFAULT_GROK_MODEL, resolveGrokModel } from "./models.ts";
 
 export type ExplainInput = {
   id: string;
@@ -47,7 +48,7 @@ export function fallbackExplanation(input: ExplainInput): Explanation {
   const impact = [
     input.message,
     `This is in ${input.path} at line ${line}.`,
-    `It maps to ${input.owasp.top10[0]}, ${input.owasp.llm[0]}, and ${input.owasp.mcp[0]}.`,
+    `It maps to ${[input.owasp.top10[0], ...input.owasp.llm, ...input.owasp.mcp].join(", ")}.`,
   ].join(" ");
   return {
     source: "fallback",
@@ -96,6 +97,10 @@ export function explanationsFromModel(text: string, inputs: ExplainInput[], tole
   return byId;
 }
 
+function alreadyRedactedSnippet(snippet: string): boolean {
+  return snippet.split("\n").every((line) => line.length === 0 || /^\s*\d+\s\s/.test(line));
+}
+
 function modelBody(inputs: ExplainInput[], model: string): string {
   const findings = inputs.map((input) => ({
     id: input.id,
@@ -106,7 +111,7 @@ function modelBody(inputs: ExplainInput[], model: string): string {
     title: input.title,
     message: redactText(input.message).slice(0, 500),
     owasp: input.owasp,
-    snippet: redactText(input.snippet).slice(0, 400),
+    snippet: alreadyRedactedSnippet(input.snippet) ? input.snippet.slice(0, 400) : redactText(input.snippet).slice(0, 400),
     fixHint: input.fixHint.slice(0, 300),
   }));
   return JSON.stringify({
@@ -119,7 +124,7 @@ function modelBody(inputs: ExplainInput[], model: string): string {
         content:
           "You explain static-analysis findings for a developer who has not opened the repository. " +
           "Return JSON only, shaped as {\"items\":[{\"id\":\"...\",\"impact\":\"...\",\"fix\":\"...\"}]}. " +
-          "impact is plain English, names the file path and line, names the three OWASP categories, and describes the effect of opening or running the repo. " +
+          "impact is plain English, names the file path and line, names the OWASP categories that apply, and describes the effect of opening or running the repo. " +
           "fix is a concrete edit. Do not include exploit steps, payloads, or commands that attack a system.",
       },
       { role: "user", content: JSON.stringify({ findings }) },
@@ -232,13 +237,13 @@ function explainCliPrompt(inputs: ExplainInput[]): string {
     title: input.title,
     message: redactText(input.message).slice(0, 500),
     owasp: input.owasp,
-    snippet: redactText(input.snippet).slice(0, 400),
+    snippet: alreadyRedactedSnippet(input.snippet) ? input.snippet.slice(0, 400) : redactText(input.snippet).slice(0, 400),
     fixHint: input.fixHint.slice(0, 300),
   }));
   return [
     "You explain static-analysis findings for a developer who has not opened the repository.",
     "Return ONLY a single strict JSON object with no markdown fences, shaped as {\"items\":[{\"id\":\"...\",\"impact\":\"...\",\"fix\":\"...\"}]}.",
-    "impact is plain English, names the file path and line, names the three OWASP categories, and describes the effect of opening or running the repo.",
+    "impact is plain English, names the file path and line, names the OWASP categories that apply, and describes the effect of opening or running the repo.",
     "fix is a concrete edit. Do not include exploit steps, payloads, or commands that attack a system.",
     JSON.stringify({ findings }),
   ].join(" ");
@@ -278,11 +283,13 @@ export async function explainFindings(
   const visitorKey = options.apiKey?.trim();
   const apiKey = byok ? visitorKey : serverKey;
   const secret = apiKey && apiKey.length > 0 ? apiKey : undefined;
-  const model = options.model && options.model.trim().length > 0
-    ? options.model.trim()
-    : env.XAI_MODEL && env.XAI_MODEL.trim().length > 0
-      ? env.XAI_MODEL.trim()
-      : "grok-4-fast";
+  const model = resolveGrokModel(
+    options.model && options.model.trim().length > 0
+      ? options.model.trim()
+      : env.XAI_MODEL && env.XAI_MODEL.trim().length > 0
+        ? env.XAI_MODEL.trim()
+        : DEFAULT_GROK_MODEL,
+  );
   const maxFindings = options.maxFindings ?? SERVER_MAX_FINDINGS;
   const timeoutMs = options.timeoutMs ?? SERVER_LLM_TIMEOUT_MS;
   const maxCalls = options.maxCalls ?? 1;

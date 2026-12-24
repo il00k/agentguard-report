@@ -94,6 +94,23 @@ test("failed and missing scanners are called out, quiet skips are not", () => {
   );
 });
 
+test("copied prompts list each advisory package, version, and fix", () => {
+  const grouped = finding({
+    groupedCves: [
+      { id: "CVE-1", packageName: "alpha", version: "1.0.0", fixHint: "Upgrade alpha to 1.0.1" },
+      { id: "CVE-2", packageName: "beta", version: "2.0.0", fixHint: "Upgrade beta to 2.0.1" },
+    ],
+  });
+  const single = findingFixPrompt({ repoLabel: "acme/widgets", finding: grouped });
+  const brief = reportFixPrompt({ repoLabel: "acme/widgets", findings: [grouped], filtered: false });
+  for (const prompt of [single, brief]) {
+    assert.match(prompt, /Upgrade alpha to 1\.0\.1/);
+    assert.match(prompt, /Upgrade beta to 2\.0\.1/);
+    assert.match(prompt, /alpha 1\.0\.0/);
+    assert.match(prompt, /beta 2\.0\.0/);
+  }
+});
+
 test("the copied brief names scanners that did not cover the repository", () => {
   const prompt = reportFixPrompt({
     repoLabel: "acme/widgets",

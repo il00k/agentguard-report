@@ -60,7 +60,7 @@ const PAPER = "#f8fafc";
 
 const SEVERITY_COLOR: Record<Severity, string> = {
   critical: "#dc2626",
-  high: "#d97706",
+  high: "#b45309",
   medium: "#2563eb",
   low: "#475569",
   info: "#64748b",
@@ -336,6 +336,12 @@ function drawCover(pen: Pen, report: Report): void {
   fact(pen, "Engines", engineSummary(report.engines), "regular");
   if (report.challenge) {
     fact(pen, "Challenge pass", `${report.challenge.model} (${report.challenge.outcome})`, "regular");
+    if (report.challenge.outcome !== "ok") {
+      panel(pen, TONES.sample, "AI challenge pass did not verify findings", report.challenge.detail);
+    }
+  }
+  if (report.aiConfig) {
+    fact(pen, "AI-agent files", report.aiConfig.statusLine, "regular");
   }
   const target = remediationLabel(report.remediationTarget);
   if (target) {
@@ -508,13 +514,44 @@ function drawFinding(pen: Pen, finding: Finding, position: string): void {
   pen.doc.y = top + 23;
   write(pen, title, TEXT.findingTitle, { after: 3 });
   write(pen, `${finding.path}:${String(finding.startLine)}`, TEXT.code, { after: 9 });
+  fact(pen, "Signal", finding.signal === "audit" ? "Audit / hardening hint" : "High-signal vulnerability", "regular");
   fact(pen, "Rule", finding.rules.join(", "), "mono");
   fact(pen, "Engine", finding.engines.join(", "), "regular");
   for (const family of OWASP_FAMILIES) {
-    fact(pen, family.short, finding.owasp[family.key].join(", "), "regular");
+    const tags = finding.owasp[family.key];
+    if (tags.length > 0) {
+      fact(pen, family.short, tags.join(", "), "regular");
+    }
+  }
+  if ((finding.cveCount ?? 0) > 0) {
+    const unique = finding.uniqueCveCount ?? finding.cveCount ?? 0;
+    const count = finding.cveCount ?? 0;
+    const label = unique === count
+      ? `${String(count)} ${count === 1 ? "advisory" : "advisories"}`
+      : `${String(count)} advisories (${String(unique)} unique ${unique === 1 ? "ID" : "IDs"})`;
+    fact(pen, "Advisories", label, "regular");
   }
   pen.doc.y += 8;
   section(pen, "Scanner finding", finding.message);
+  if (finding.groupedCves && finding.groupedCves.length > 0) {
+    section(pen, "Grouped advisories", `${String(finding.cveCount ?? finding.groupedCves.length)} advisories. Each entry keeps its own ID, package, version, severity, title, description, and fix.`);
+    const shown = finding.groupedCves.slice(0, 40);
+    for (const cve of shown) {
+      write(
+        pen,
+        `${cve.id} · ${cve.packageName} ${cve.version} · ${cve.severity.toUpperCase()} · ${cve.title}. ${cve.description} ${cve.fixHint}`,
+        TEXT.body,
+        { after: 4 },
+      );
+    }
+    for (const cve of finding.groupedCves.slice(40)) {
+      write(pen, `${cve.id} · ${cve.packageName} ${cve.version} · ${cve.severity.toUpperCase()} · ${cve.title}`, TEXT.body, { after: 2 });
+    }
+    const total = finding.cveCount ?? finding.groupedCves.length;
+    if (total > finding.groupedCves.length) {
+      write(pen, `Showing ${String(finding.groupedCves.length)} of ${String(total)} advisories.`, TEXT.body, { after: 4 });
+    }
+  }
   if (finding.challenge) {
     challenge(pen, finding.challenge);
   }
@@ -524,17 +561,28 @@ function drawFinding(pen: Pen, finding: Finding, position: string): void {
   pen.doc.y += 18;
 }
 
+function drawFindingGroup(pen: Pen, title: string, findings: Finding[], offset: number, total: number): void {
+  if (findings.length === 0) {
+    return;
+  }
+  heading(pen, title);
+  write(pen, `${plural(findings.length, "finding")}.`, TEXT.body, { after: 12 });
+  findings.forEach((finding, index) => {
+    drawFinding(pen, finding, `${String(offset + index + 1)} of ${String(total)}`);
+  });
+}
+
 function drawFindings(pen: Pen, report: Report): void {
   if (report.findings.length === 0) {
     return;
   }
   pen.doc.addPage();
-  heading(pen, "Findings");
   const ordered = [...report.findings].sort(compareFindings);
-  write(pen, `${plural(ordered.length, "finding")}, highest severity first.`, TEXT.body, { after: 16 });
-  ordered.forEach((finding, index) => {
-    drawFinding(pen, finding, `${String(index + 1)} of ${String(ordered.length)}`);
-  });
+  const high = ordered.filter((finding) => finding.signal !== "audit");
+  const audit = ordered.filter((finding) => finding.signal === "audit");
+  write(pen, `${plural(ordered.length, "finding")}. High-signal vulnerabilities are listed before audit hints.`, TEXT.body, { after: 16 });
+  drawFindingGroup(pen, "High-signal vulnerabilities", high, 0, ordered.length);
+  drawFindingGroup(pen, "Audit and hardening hints", audit, high.length, ordered.length);
 }
 
 function drawFooters(pen: Pen, report: Report): void {
