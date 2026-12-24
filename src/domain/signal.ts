@@ -30,7 +30,10 @@ const HIGH_SIGNAL_RULES = new Set([
 ]);
 
 const HIGH_SIGNAL_PATTERN =
-  /inject|eval|exec|deserial|pickle|marshal|yaml\.load|md5|sha1|secret|ssrf|path.?trav|xss|html_safe|innerhtml|prototype|permit!|open.?redirect|command|shell=True|InsecureSkipVerify|cve-|ghsa-|sqli|\bsql\b|\bauth(?:entication|orization|n|z)?\b|password|csrf|\btls\b|session|login/i;
+  /inject|eval|exec|deserial|pickle|marshal|yaml\.load|md5|sha1|secret|ssrf|path.?trav|xss|html_safe|innerhtml|prototype|permit!|open.?redirect|command|shell=True|InsecureSkipVerify|cve-|ghsa-|sqli|\bsql\b|password|csrf|\btls\b|session|login/i;
+
+const AUTH_SIGNAL_PATTERN =
+  /(?<![a-z])(?:oauth2?|(?:un)?auth(?:enticat(?:e|ed|ion|ing)|oriz(?:e|ed|ation|ing)|n|z)?)(?![a-z])/i;
 
 const AUDIT_PATTERN =
   /jquery|unsafe-|unpinned|hardening|style|chmod|latest tag|debug.?log|audit hint|best practice/i;
@@ -49,10 +52,10 @@ export function signalOf(raw: RawFinding): SignalTier {
     return "audit";
   }
   const haystack = `${raw.ruleId}\n${raw.title}\n${raw.message}`;
-  if (AUDIT_PATTERN.test(haystack) && !HIGH_SIGNAL_PATTERN.test(haystack)) {
+  if (AUDIT_PATTERN.test(haystack) && !HIGH_SIGNAL_PATTERN.test(haystack) && !AUTH_SIGNAL_PATTERN.test(haystack)) {
     return "audit";
   }
-  if (HIGH_SIGNAL_PATTERN.test(haystack) || raw.severity === "critical" || raw.severity === "high") {
+  if (HIGH_SIGNAL_PATTERN.test(haystack) || AUTH_SIGNAL_PATTERN.test(haystack) || raw.severity === "critical" || raw.severity === "high") {
     return "high-signal";
   }
   if (raw.engine === "shellcheck" && (raw.severity === "low" || raw.severity === "info" || raw.severity === "medium")) {

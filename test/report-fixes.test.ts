@@ -459,6 +459,29 @@ test("medium auth, CSRF, session, and TLS findings stay high-signal", () => {
   })), "high-signal");
 });
 
+test("auth vocabulary stays high-signal while author words stay audit", () => {
+  for (const term of ["unauthenticated", "authenticated", "unauthorized", "authorized", "oauth", "auth_required", "auth", "authn", "authz"]) {
+    assert.equal(signalOf(raw({
+      engine: "opengrep",
+      ruleId: "custom-check",
+      title: "medium finding",
+      message: `The ${term} path is incomplete.`,
+      severity: "medium",
+      hints: emptyHints(),
+    })), "high-signal", term);
+  }
+  for (const term of ["author", "authority", "authorship"]) {
+    assert.equal(signalOf(raw({
+      engine: "opengrep",
+      ruleId: "docs-meta",
+      title: `${term} metadata`,
+      message: `The ${term} field is undocumented.`,
+      severity: "medium",
+      hints: emptyHints(),
+    })), "audit", term);
+  }
+});
+
 test("vendored AI-looking files do not count as AI-agent config", () => {
   const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-vendor-ai-"));
   try {
