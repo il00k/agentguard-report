@@ -82,6 +82,35 @@ export function syntheticSampleReport(): Report {
       },
     }),
     finding({
+      id: "sample-advisories",
+      engines: ["trivy"],
+      rules: ["CVE-2021-1111", "CVE-2021-2222"],
+      title: "2 advisories (1 unique ID) in examples/Gemfile.lock",
+      message: "Synthetic example: 2 advisories in examples/Gemfile.lock covering concurrent-ruby, actionmailbox. Expand the grouped row to read each retained advisory.",
+      severity: "high",
+      path: "examples/Gemfile.lock",
+      startLine: 1,
+      endLine: 1,
+      snippet: "GEM  # FAKE_SAMPLE_DATA",
+      owasp: {
+        top10: ["A06:2021 Vulnerable and Outdated Components"],
+        llm: [],
+        mcp: [],
+      },
+      explanation: {
+        source: "fallback",
+        impact: "This synthetic grouped row is in examples/Gemfile.lock. It maps to A06:2021 Vulnerable and Outdated Components.",
+        fix: "Upgrade each flagged package to a version that is no longer listed.",
+      },
+      signal: "high-signal",
+      groupedCves: [
+        { id: "CVE-2021-1111", packageName: "concurrent-ruby", version: "1.1.9", severity: "high", title: "concurrent-ruby race", description: "Fake advisory text for concurrent-ruby.", fixHint: "Upgrade concurrent-ruby to 1.1.10" },
+        { id: "CVE-2021-1111", packageName: "actionmailbox", version: "6.1.0", severity: "medium", title: "Action Mailbox leak", description: "Fake advisory text for actionmailbox.", fixHint: "Upgrade actionmailbox to 6.1.4" },
+      ],
+      cveCount: 2,
+      uniqueCveCount: 1,
+    }),
+    finding({
       id: "sample-shell",
       engines: ["shellcheck"],
       rules: ["SC2086"],
@@ -110,7 +139,7 @@ export function syntheticSampleReport(): Report {
     zizmor: ok("synthetic sample", 0),
     actionlint: ok("synthetic sample", 0),
     opengrep: ok("synthetic sample", 1),
-    trivy: ok("synthetic sample", 1),
+    trivy: ok("synthetic sample", 2),
     shellcheck: ok("synthetic sample", 1),
   };
   return {
@@ -126,8 +155,10 @@ export function syntheticSampleReport(): Report {
     challenge: {
       provider: "xai",
       model: DEFAULT_GROK_MODEL,
-      outcome: "ok",
-      detail: `Challenge pass: ${DEFAULT_GROK_MODEL} (ok). Original scanner findings stay visible.`,
+      outcome: "partial",
+      reviewed: 1,
+      total: 4,
+      detail: "The AI challenge pass reviewed 1 of 4 findings. The rest were not verified or cleared.",
     },
     aiConfig: { found: false, files: [], statusLine: NO_AI_CONFIG_LINE },
   };

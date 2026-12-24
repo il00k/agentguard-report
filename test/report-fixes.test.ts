@@ -397,6 +397,14 @@ test("original Opengrep rules flag planted Ruby, JavaScript, Python, and Go sink
   }
 });
 
+test("README describes the current challenge and advisory behavior", () => {
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  assert.equal(readme.includes("Malformed output becomes `uncertain`"), false);
+  assert.equal(readme.includes("stay visible with an uncertain verdict"), false);
+  assert.match(readme, /N of M/);
+  assert.match(readme, /2,000 advisories/);
+});
+
 test("severity label colors meet 4.5:1 contrast", () => {
   const css = fs.readFileSync(path.join(root, "web", "styles.css"), "utf8");
   const pdf = fs.readFileSync(path.join(root, "src", "domain", "pdf-export.ts"), "utf8");

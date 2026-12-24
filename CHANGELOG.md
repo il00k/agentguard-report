@@ -1,0 +1,26 @@
+# Changelog
+
+## [Unreleased]
+
+### Added
+
+- Challenge outcome `partial`, with a banner that says how many findings were reviewed.
+- Grouped lockfile cards keep each advisory and show unique ID counts.
+- Original Rails and ERB rules for CSRF skips, redirects, SQL interpolation, shell interpolation, and unescaped templates.
+
+### Changed
+
+- Signal tiers follow severity before text patterns. Low findings stay audit.
+- The 400-finding cap keeps higher severity before signal.
+- AI-agent config detection covers current agent files and folders, and does not follow symlinks.
+
+### Fixed
+
+- A partial challenge reply is no longer reported as a completed pass.
+- A scan with no findings skips the challenge pass and does not look all-clear.
+- HIGH severity labels meet 4.5:1 contrast.
+
+### Security
+
+- Generic password, secret, API key, and token assignments are redacted before model calls and exports.
+- LLM and MCP tags attach only when the finding involves AI-agent files or AI wording.
