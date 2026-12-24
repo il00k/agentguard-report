@@ -491,6 +491,10 @@ test("auth vocabulary stays high-signal while author words stay audit", () => {
     "reauthenticate",
     "reauthorization",
     "re-auth",
+    "OAuth2Client",
+    "oauth2client",
+    "auth2fa",
+    "2fa_auth",
   ]) {
     assert.equal(signalOf(raw({
       engine: "opengrep",

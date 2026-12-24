@@ -41,15 +41,14 @@ const AUDIT_PATTERN =
   /jquery|unsafe-|unpinned|hardening|style|chmod|latest tag|debug.?log|audit hint|best practice/i;
 
 function isAuthToken(token: string): boolean {
-  const word = token.replace(/\d+$/, "");
-  if (AUTH_CORE.test(word)) {
+  if (AUTH_CORE.test(token)) {
     return true;
   }
-  return AUTH_PREFIXES.some((prefix) => word.startsWith(prefix) && AUTH_CORE.test(word.slice(prefix.length)));
+  return AUTH_PREFIXES.some((prefix) => token.startsWith(prefix) && AUTH_CORE.test(token.slice(prefix.length)));
 }
 
 function hasAuthSignal(haystack: string): boolean {
-  return haystack.toLowerCase().split(/[^a-z0-9]+/).some((token) => token.length > 0 && isAuthToken(token));
+  return haystack.toLowerCase().split(/[^a-z]+/).some((token) => token.length > 0 && isAuthToken(token));
 }
 
 export function signalOf(raw: RawFinding): SignalTier {
