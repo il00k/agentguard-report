@@ -113,6 +113,7 @@ test("redaction keeps colon, template, and Go code values visible", () => {
   const kept = [
     "apiKey: process.env.API_KEY",
     "password: params[:password]",
+    "token: req.headers.authorization",
     "password = `${getToken()}`",
     "password = `${user[0].password}`",
     "token := os.Getenv(\"TOKEN\")",
@@ -128,6 +129,17 @@ test("redaction keeps colon, template, and Go code values visible", () => {
   }
   assert.equal(redactText("password: hunter2(abc)").includes("hunter2(abc)"), false);
   assert.equal(redactText("password: correct.horse.battery").includes("correct.horse.battery"), false);
+  for (const sample of [
+    "password: correct.HORSE.battery",
+    "token: abcdefgh.IJKLMNOP",
+    "password: config.supersecret",
+    "password: user.correct.horse",
+    "password: data[hunter2xx]",
+  ]) {
+    const once = redactText(sample);
+    assert.equal(once.includes(sample.slice(sample.indexOf(":") + 2)), false, sample);
+    assert.match(once, /\[redacted\]/);
+  }
 });
 
 test("ENV redaction stays linear on a 1 MB keyword line", () => {

@@ -10,8 +10,9 @@ const QUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?
 const UNQUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|:=|[:=])\s*)(?!["'$[]|\[redacted\])(?!(?:true|false|null|none|nil|undefined|changeme|placeholder|example|dummy)\b)[^\s"'#]{8,}/gi;
 const ENV_ASSIGN = /^(\s*(?:\d+\s+)?(?:export\s+)?)([A-Z_][A-Z0-9_]{0,127})=(?!["'$])(\S{8,})/gm;
 const ENV_KEY = /SECRET|TOKEN|PASSWORD|API_KEY/;
-const MEMBER_ACCESS = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
 const CODE_ROOT = /^(?:process\.env|os\.environ|req|res|params|body|query|headers|config|settings|this|self|env|ctx|user|input|data|args)(?:\.|\[)/;
+// Bare ":" is shared by YAML/config secrets and JS object literals, so only unambiguous runtime reads stay visible.
+const COLON_CODE = /^(?:process\.env\.[A-Za-z_][\w]*|import\.meta\.env\.[A-Za-z_][\w]*|os\.environ\b|os\.getenv\b|ENV\[|params(?:\[|:)|req\.(?:body|query|params|headers)\b|request\.(?:args|form|json|headers|GET|POST)\b)/i;
 const INTERPOLATION = /^\{[A-Za-z_][\w.[\]]*\}$/;
 
 function quotedLooksDynamic(value: string, quote: string): boolean {
@@ -27,7 +28,7 @@ function unquotedLooksLikeCode(value: string, prefix: string): boolean {
     return true;
   }
   const codeAssignment = /(?:=>|:=|=)\s*$/.test(prefix);
-  if (CODE_ROOT.test(value) || (MEMBER_ACCESS.test(value) && value.split(".").some((part) => /^[A-Z][A-Z0-9_]*$/.test(part)))) {
+  if ((codeAssignment ? CODE_ROOT : COLON_CODE).test(value)) {
     return true;
   }
   if (!codeAssignment) {
