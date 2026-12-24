@@ -87,13 +87,13 @@ rules:
     pattern-either:
       - patterns:
           - pattern: os.Open(filepath.Join(..., $USER))
-          - pattern-not: os.Open(filepath.Join("...", "..."))
+          - pattern-not-regex: filepath\.Join\(\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*\)
       - patterns:
           - pattern: os.ReadFile(filepath.Join(..., $USER))
-          - pattern-not: os.ReadFile(filepath.Join("...", "..."))
+          - pattern-not-regex: filepath\.Join\(\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*\)
       - patterns:
           - pattern: ioutil.ReadFile(filepath.Join(..., $USER))
-          - pattern-not: ioutil.ReadFile(filepath.Join("...", "..."))
+          - pattern-not-regex: filepath\.Join\(\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*\)
 
   - id: agentguard.go-md5
     languages: [go]

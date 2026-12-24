@@ -51,10 +51,10 @@ rules:
     pattern-either:
       - patterns:
           - pattern: open(os.path.join(..., $USER), ...)
-          - pattern-not: open(os.path.join("...", "..."), ...)
+          - pattern-not-regex: os\.path\.join\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?:\s*,\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))*\s*\)
       - patterns:
           - pattern: open(os.path.join(..., $USER))
-          - pattern-not: open(os.path.join("...", "..."))
+          - pattern-not-regex: os\.path\.join\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?:\s*,\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))*\s*\)
 
   - id: agentguard.python-ssrf-urlopen
     languages: [python]
