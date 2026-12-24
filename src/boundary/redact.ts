@@ -58,9 +58,13 @@ function scanQuotes(source: string): QuoteScan {
     if (code === 10) {
       inComment = false;
       lineHasF = 0;
-      if (!escape && (mode === "double" || mode === "single")) {
-        carry = mode;
-        mode = "code";
+      if (mode === "double" || mode === "single") {
+        if (escape) {
+          continued = true;
+        } else {
+          carry = mode;
+          mode = "code";
+        }
       } else if (!escape) {
         carry = null;
       }
@@ -278,13 +282,15 @@ function unquotedLooksLikeCode(value: string, prefix: string): boolean {
   return CODE_ROOT.test(value) || /^[A-Za-z_][\w.]*\[[^\]]+\]/.test(value) || /^[A-Za-z_][\w.]*\(/.test(value);
 }
 
-function redactQuoted(value: string, scan: QuoteScan, base: number): string {
+function redactQuoted(value: string, scan: QuoteScan, base: number, source: string): string {
   return value.replace(QUOTED, (full, prefix: string, quote: string, inner: string, offset: number) => {
     const quoteAt = base + offset + prefix.length;
     const closes = quote === "\"" ? scan.closesDouble[quoteAt] : scan.closesSingle[quoteAt];
     if (closes === 1) {
       const continuedClose = quote === "\"" ? scan.continuedDouble[quoteAt] : scan.continuedSingle[quoteAt];
-      if (continuedClose === 1 && inner !== "[redacted]" && !/[\s[\]()'"`]/.test(inner) && !quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
+      const after = source.slice(quoteAt + 1, quoteAt + 1 + inner.length + 1);
+      const concatAfterClose = /^\s*\+/.test(after) || (/^\s*[A-Za-z_$]/.test(after) && /[+[(]/.test(after));
+      if (continuedClose === 1 && inner !== "[redacted]" && !concatAfterClose && !quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
         return `${prefix}${quote}[redacted]${quote}`;
       }
       return full;
@@ -325,17 +331,18 @@ function redactPatterns(value: string): string {
 
 export function redactText(value: string): string {
   const next = redactPatterns(value);
-  return redactAssignments(redactQuoted(next, scanQuotes(next), 0));
+  return redactAssignments(redactQuoted(next, scanQuotes(next), 0, next));
 }
 
 export function redactPreservingLines(text: string): string {
   const original = text.split(/\r?\n/);
   const lines = original.map((line) => redactPatterns(line));
-  const scan = scanQuotes(lines.join("\n"));
+  const joined = lines.join("\n");
+  const scan = scanQuotes(joined);
   let insideKey = false;
   let base = 0;
   return lines.map((line, index) => {
-    const redacted = redactAssignments(redactQuoted(line, scan, base));
+    const redacted = redactAssignments(redactQuoted(line, scan, base, joined));
     base += line.length + 1;
     const source = original[index] ?? line;
     if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(source)) {

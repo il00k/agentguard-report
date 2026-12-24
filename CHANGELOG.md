@@ -22,6 +22,7 @@
 - Redaction treats triple quotes, Python string prefixes, and line-ending quotes correctly, and scans quote indexes after pattern redaction.
 - Redaction masks plus-prefixed quoted secrets and keeps SQL concatenation visible by redacting the full file before slicing snippets.
 - Redaction masks punctuated secrets after an unmatched quote, and explanations keep an already redacted snippet unchanged.
+- Redaction masks secrets after an escaped newline and keeps compact continued SQL concatenation visible.
 - Redaction keeps trailing punctuation on code assignments, treats Python `{name}` interpolation as dynamic, and still masks punctuated or dotted config secrets.
 - Redaction keeps colon-style code reads, template expressions, and Go `:=` assignments visible, and masks `:=` secret literals.
 - Bare colon assignments redact unquoted secrets unless the value is an unambiguous runtime or env read, including bracket env reads and `import.meta.env`.
