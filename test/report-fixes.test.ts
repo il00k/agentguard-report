@@ -669,6 +669,88 @@ test("auth vocabulary stays high-signal while author words stay audit", () => {
   }
 });
 
+test("AI-agent config detection covers current agent files and fails closed", () => {
+  const names = [
+    "CLAUDE.local.md",
+    "AGENTS.override.md",
+    ".cursorrules",
+    ".windsurfrules",
+    ".clinerules",
+    "opencode.json",
+    "opencode.jsonc",
+    "agents.md",
+    ".github/copilot-instructions.md",
+    ".github/instructions/review.instructions.md",
+    ".github/prompts/fix.prompt.md",
+    ".github/agents/helper.md",
+  ];
+  for (const name of names) {
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-ai-name-"));
+    const target = path.join(repoDir, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, "agent config\n");
+    const detected = detectAiConfig(repoDir);
+    assert.equal(detected.found, true, name);
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+  const linked = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-ai-link-"));
+  fs.writeFileSync(path.join(linked, "real.md"), "agent config\n");
+  fs.symlinkSync("real.md", path.join(linked, "AGENTS.md"));
+  assert.equal(detectAiConfig(linked).found, true);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-ai-out-"));
+  fs.writeFileSync(path.join(outside, "secret.md"), "outside\n");
+  fs.symlinkSync(path.join(outside, "secret.md"), path.join(linked, "linked-out.md"));
+  assert.equal(detectAiConfig(linked).files.some((file) => file.includes("secret")), false);
+  const blocked = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-ai-block-"));
+  fs.mkdirSync(path.join(blocked, "closed"));
+  fs.chmodSync(path.join(blocked, "closed"), 0);
+  try {
+    assert.equal(detectAiConfig(blocked).statusLine, "AI-agent config check was incomplete");
+  } finally {
+    fs.chmodSync(path.join(blocked, "closed"), 0o755);
+  }
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-ai-plain-"));
+  fs.writeFileSync(path.join(plain, "README.md"), "hello\n");
+  assert.equal(detectAiConfig(plain).statusLine, NO_AI_CONFIG_LINE);
+  fs.rmSync(linked, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+  fs.rmSync(blocked, { recursive: true, force: true });
+  fs.rmSync(plain, { recursive: true, force: true });
+});
+
+test("non-AI cfgaudit and CVE findings do not receive LLM or MCP tags", () => {
+  const task = tagFinding(raw({
+    engine: "cfgaudit",
+    ruleId: "CFG047",
+    title: "task",
+    message: "A workspace task runs a command.",
+    path: ".vscode/tasks.json",
+    hints: { top10: [], llm: ["LLM03:2025 Supply Chain"], mcp: [], signal: undefined },
+  }));
+  assert.deepEqual(task.llm, []);
+  assert.deepEqual(task.mcp, []);
+  const cve = tagFinding(raw({
+    engine: "trivy",
+    ruleId: "CVE-2024-9999",
+    title: "prompt injection",
+    message: "The advisory title mentions prompt injection.",
+    path: "Gemfile.lock",
+    hints: emptyHints(),
+  }));
+  assert.deepEqual(cve.llm, []);
+  assert.deepEqual(cve.mcp, []);
+  const claude = tagFinding(raw({
+    engine: "cfgaudit",
+    ruleId: "CFG001",
+    title: "hook",
+    message: "A hook runs a command.",
+    path: ".claude/settings.json",
+    hints: emptyHints(),
+  }));
+  assert.ok(claude.llm.length > 0);
+  assert.ok(claude.mcp.length > 0);
+});
+
 test("vendored AI-looking files do not count as AI-agent config", () => {
   const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-vendor-ai-"));
   try {

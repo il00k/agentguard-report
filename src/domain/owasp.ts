@@ -179,16 +179,20 @@ function keywordTags(raw: RawFinding): OwaspTags | undefined {
 }
 
 export function findingInvolvesAi(raw: RawFinding): boolean {
-  if (raw.engine === "cfgaudit") {
-    return true;
+  if (raw.ruleId.startsWith("CVE-") || raw.ruleId.startsWith("GHSA-")) {
+    return false;
   }
-  if (AI_RULES.has(raw.ruleId) || raw.ruleId.startsWith("CFG")) {
+  if (AI_RULES.has(raw.ruleId)) {
     return true;
   }
   if (pathLooksLikeAiConfig(raw.path)) {
     return true;
   }
-  const haystack = `${raw.ruleId}\n${raw.title}\n${raw.message}\n${raw.path}`;
+  if (raw.engine !== "cfgaudit" && !raw.ruleId.startsWith("CFG")) {
+    const haystack = `${raw.ruleId}\n${raw.title}\n${raw.message}`;
+    return /prompt[- ]injection|mcp server|llm output|system prompt|agentguard\.(js-llm|js-prompt|instruction)/i.test(haystack);
+  }
+  const haystack = `${raw.ruleId}\n${raw.title}\n${raw.message}`;
   return /prompt[- ]injection|mcp server|llm output|system prompt|agentguard\.(js-llm|js-prompt|instruction)/i.test(haystack);
 }
 
