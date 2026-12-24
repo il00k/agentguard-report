@@ -460,7 +460,38 @@ test("medium auth, CSRF, session, and TLS findings stay high-signal", () => {
 });
 
 test("auth vocabulary stays high-signal while author words stay audit", () => {
-  for (const term of ["unauthenticated", "authenticated", "unauthorized", "authorized", "oauth", "auth_required", "auth", "authn", "authz"]) {
+  for (const term of [
+    "auth",
+    "authn",
+    "authz",
+    "oauth",
+    "oauth2",
+    "auth_required",
+    "unauthenticated",
+    "authenticated",
+    "authenticates",
+    "authenticating",
+    "authentication",
+    "authentications",
+    "unauthorized",
+    "authorized",
+    "authorizes",
+    "authorizing",
+    "authorization",
+    "authorizations",
+    "unauthorised",
+    "authorised",
+    "authorise",
+    "authorisation",
+    "authorises",
+    "authorisations",
+    "reauth",
+    "preauth",
+    "deauth",
+    "reauthenticate",
+    "reauthorization",
+    "re-auth",
+  ]) {
     assert.equal(signalOf(raw({
       engine: "opengrep",
       ruleId: "custom-check",
@@ -470,7 +501,7 @@ test("auth vocabulary stays high-signal while author words stay audit", () => {
       hints: emptyHints(),
     })), "high-signal", term);
   }
-  for (const term of ["author", "authority", "authorship"]) {
+  for (const term of ["author", "authors", "authority", "authorities", "authorship", "authoritative", "authored", "authoring"]) {
     assert.equal(signalOf(raw({
       engine: "opengrep",
       ruleId: "docs-meta",
