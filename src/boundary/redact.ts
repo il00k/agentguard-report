@@ -249,32 +249,69 @@ function braceExpressionEnd(value: string, allowTruncated: boolean): boolean {
   return allowTruncated;
 }
 
-function openedQuoteClosesOnLine(source: string, quoteAt: number, quote: string, scan: QuoteScan): boolean {
+function openedQuoteCloseAt(source: string, quoteAt: number, quote: string, scan: QuoteScan): number {
   const closes = quote === "\"" ? scan.closesDouble : scan.closesSingle;
   for (let index = quoteAt + 1; index < source.length; index += 1) {
-    const code = source.charCodeAt(index);
-    if (code === 10 || code === 13) {
-      return false;
-    }
     if (source[index] === quote && closes[index] === 1) {
-      return true;
+      return index;
     }
   }
-  return false;
+  return -1;
 }
 
-function continuedConcatSpan(inner: string): boolean {
-  if (!/^\s*\+/.test(inner)) {
-    return false;
+function continuedConcatKind(inner: string): "expression" | "compactIdent" | "literal" {
+  let index = 0;
+  while (inner[index] === " " || inner[index] === "\t") {
+    index += 1;
   }
-  if (/\+\s*$/.test(inner)) {
-    return true;
+  if (inner[index] !== "+") {
+    return "literal";
   }
-  const expr = inner.replace(/^\s*\+\s*/, "");
-  if (/^(?:[A-Za-z_][\w]*\.)+[A-Za-z_][\w]*\s*(?:\[|\()/.test(expr)) {
-    return true;
+  index += 1;
+  const spaced = inner[index] === " " || inner[index] === "\t";
+  while (inner[index] === " " || inner[index] === "\t") {
+    index += 1;
   }
-  return /^\s*\+\s/.test(inner) && /^[A-Za-z_][\w.]*\s*\(/.test(expr);
+  const identEnd = readIdent(inner, index);
+  if (identEnd < 0) {
+    return "literal";
+  }
+  index = identEnd;
+  let structured = spaced;
+  while (index < inner.length) {
+    if (inner[index] === ".") {
+      const next = readIdent(inner, index + 1);
+      if (next < 0) {
+        return "literal";
+      }
+      index = next;
+      structured = true;
+      continue;
+    }
+    if (inner[index] === "(" || inner[index] === "[") {
+      const close = inner[index] === "(" ? ")" : "]";
+      const closed = inner.indexOf(close, index + 1);
+      if (closed < 0) {
+        return "expression";
+      }
+      index = closed + 1;
+      structured = true;
+      continue;
+    }
+    break;
+  }
+  while (inner[index] === " " || inner[index] === "\t") {
+    index += 1;
+  }
+  if (inner[index] === "+" && inner.slice(index + 1).trim() === "") {
+    return structured ? "expression" : "compactIdent";
+  }
+  return "literal";
+}
+
+function reopenedQueryFragment(source: string, openAt: number, closeAt: number): boolean {
+  const content = source.slice(openAt + 1, closeAt);
+  return /[A-Za-z]/.test(content) && /\s/.test(content) && !content.includes(";") && !/^\s*[A-Za-z_][\w]*\s*=/m.test(content);
 }
 
 function quotedLooksDynamic(value: string, quote: string, fstring: boolean): boolean {
@@ -318,7 +355,9 @@ function redactQuoted(value: string, scan: QuoteScan, base: number, source: stri
       const continuedClose = quote === "\"" ? scan.continuedDouble[quoteAt] : scan.continuedSingle[quoteAt];
       const endQuoteAt = quoteAt + 1 + inner.length;
       const endCloses = quote === "\"" ? scan.closesDouble[endQuoteAt] : scan.closesSingle[endQuoteAt];
-      const continuedConcat = endCloses !== 1 && continuedConcatSpan(inner) && openedQuoteClosesOnLine(source, endQuoteAt, quote, scan);
+      const closeAt = openedQuoteCloseAt(source, endQuoteAt, quote, scan);
+      const kind = continuedConcatKind(inner);
+      const continuedConcat = endCloses !== 1 && closeAt >= 0 && (kind === "expression" || (kind === "compactIdent" && reopenedQueryFragment(source, endQuoteAt, closeAt)));
       if (continuedClose === 1 && inner !== "[redacted]" && !continuedConcat && !quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
         return `${prefix}${quote}[redacted]${quote}`;
       }

@@ -270,6 +270,20 @@ test("redaction handles triple quotes, prefixes, and continued lines", () => {
   assert.equal(redactPreservingLines(full), full);
   const nested = `query = "SELECT * FROM users\nWHERE password = "+req.body["password"]+" AND x=1"`;
   assert.equal(redactPreservingLines(nested), nested);
+  const compactCall = `query = "SELECT * FROM users\nWHERE password = "+getPassword("x")+" AND x=1"`;
+  assert.equal(redactPreservingLines(compactCall), compactCall);
+  const laterClose = `query = "SELECT * FROM users\nWHERE password = " + password + "\nAND x=1"`;
+  assert.equal(redactText(laterClose), laterClose);
+  assert.equal(redactPreservingLines(laterClose), laterClose);
+  const slashClose = `query = "SELECT * FROM users\nWHERE password = " + password + "\\\nAND x=1"`;
+  assert.equal(redactText(slashClose), slashClose);
+  const undotted = `query = "SELECT * FROM users\nWHERE password = "+params["password"]+" AND x=1"`;
+  assert.equal(redactPreservingLines(undotted), undotted);
+  const spacedBracket = `query = "SELECT * FROM users\nWHERE password = " + this["password"] + " AND x=1"`;
+  assert.equal(redactPreservingLines(spacedBracket), spacedBracket);
+  const plusSecretLater = `note = "unterminated\npassword = "+secret+"; other = "ok"`;
+  assert.equal(redactText(plusSecretLater).includes("+secret+"), false);
+  assert.equal(redactPreservingLines(plusSecretLater).includes("+secret+"), false);
 });
 
 test("redaction uses quote context instead of plus heuristics", () => {
