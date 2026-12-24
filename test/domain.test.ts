@@ -249,6 +249,18 @@ test("redaction handles triple quotes, prefixes, and continued lines", () => {
   assert.equal(redactPreservingLines(laterArg), laterArg);
   assert.equal(redactText(`note = "unterminated\npassword = "+CorrectHorse."`).includes("+CorrectHorse."), false);
   assert.equal(redactText(`note = "unterminated\npassword = "+MySecret()"`).includes("+MySecret()"), false);
+  const dottedSecret = `note = "unterminated\npassword = "+CorrectHorse."\n`;
+  assert.equal(redactText(dottedSecret).includes("+CorrectHorse."), false);
+  assert.equal(redactPreservingLines(dottedSecret).includes("+CorrectHorse."), false);
+  const followingLine = `note = "unterminated\npassword = "+CorrectHorse."\nnext = 1`;
+  assert.equal(redactText(followingLine).includes("+CorrectHorse."), false);
+  assert.equal(redactPreservingLines(followingLine).includes("+CorrectHorse."), false);
+  const commaSecret = `note = "unterminated\npassword = "+secret,"\nnext = 1`;
+  assert.equal(redactText(commaSecret).includes("+secret,"), false);
+  assert.equal(redactPreservingLines(commaSecret).includes("+secret,"), false);
+  const laterArgLine = `${laterArg}\n`;
+  assert.equal(redactText(laterArgLine), laterArgLine);
+  assert.equal(redactPreservingLines(laterArgLine), laterArgLine);
   const aws = `note = "hello world"; key = AKIAIOSFODNN7EXAMPLE; password = "supersecret"`;
   assert.equal(redactPreservingLines(aws).includes("supersecret"), false);
   assert.equal(redactText(`password = "+user.name"`).includes("+user.name"), false);

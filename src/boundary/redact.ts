@@ -249,6 +249,34 @@ function braceExpressionEnd(value: string, allowTruncated: boolean): boolean {
   return allowTruncated;
 }
 
+function openedQuoteClosesOnLine(source: string, quoteAt: number, quote: string, scan: QuoteScan): boolean {
+  const closes = quote === "\"" ? scan.closesDouble : scan.closesSingle;
+  for (let index = quoteAt + 1; index < source.length; index += 1) {
+    const code = source.charCodeAt(index);
+    if (code === 10 || code === 13) {
+      return false;
+    }
+    if (source[index] === quote && closes[index] === 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function continuedConcatSpan(inner: string): boolean {
+  if (!/^\s*\+/.test(inner)) {
+    return false;
+  }
+  if (/\+\s*$/.test(inner)) {
+    return true;
+  }
+  const expr = inner.replace(/^\s*\+\s*/, "");
+  if (/^(?:[A-Za-z_][\w]*\.)+[A-Za-z_][\w]*\s*(?:\[|\()/.test(expr)) {
+    return true;
+  }
+  return /^\s*\+\s/.test(inner) && /^[A-Za-z_][\w.]*\s*\(/.test(expr);
+}
+
 function quotedLooksDynamic(value: string, quote: string, fstring: boolean): boolean {
   if (value.includes("${") || value.includes("#{") || braceExpressionEnd(value, false)) {
     return true;
@@ -288,8 +316,9 @@ function redactQuoted(value: string, scan: QuoteScan, base: number, source: stri
     const closes = quote === "\"" ? scan.closesDouble[quoteAt] : scan.closesSingle[quoteAt];
     if (closes === 1) {
       const continuedClose = quote === "\"" ? scan.continuedDouble[quoteAt] : scan.continuedSingle[quoteAt];
-      const rest = source.slice(base + offset + full.length);
-      const continuedConcat = /^\s*\+/.test(inner) && (/\+\s*$/.test(inner) || (rest.length > 0 && /[,[(.]$/.test(inner.trim())));
+      const endQuoteAt = quoteAt + 1 + inner.length;
+      const endCloses = quote === "\"" ? scan.closesDouble[endQuoteAt] : scan.closesSingle[endQuoteAt];
+      const continuedConcat = endCloses !== 1 && continuedConcatSpan(inner) && openedQuoteClosesOnLine(source, endQuoteAt, quote, scan);
       if (continuedClose === 1 && inner !== "[redacted]" && !continuedConcat && !quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
         return `${prefix}${quote}[redacted]${quote}`;
       }
