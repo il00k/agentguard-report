@@ -174,6 +174,18 @@ test("redaction stays linear on 1 MB punctuation and line-separator input", () =
   }
 });
 
+test("redaction masks BOM env lines and brace-prefixed secrets", () => {
+  assert.equal(redactText("\uFEFFSECRET_VALUE=supersecret").includes("supersecret"), false);
+  assert.equal(redactText("\uFEFFAPI_KEY_ID=supersecret").includes("supersecret"), false);
+  assert.equal(redactText(`password = "{user.name}ActualSecret"`).includes("ActualSecret"), false);
+  assert.equal(redactText(`password = "+supersecret"`).includes("+supersecret"), false);
+  const nested = `"SELECT * FROM users WHERE password = " + req.body["password"] + " AND x=1"`;
+  assert.equal(redactText(nested), nested);
+  assert.equal(redactText(`password = '{password}'`), `password = '{password}'`);
+  const flask = `f"SELECT * FROM users where password = '{request.form['password']}'"`;
+  assert.equal(redactText(flask), flask);
+});
+
 test("ENV redaction stays linear on a 1 MB keyword line", () => {
   const line = "SECRET".repeat(Math.ceil(1_000_000 / 6)).slice(0, 1_000_000);
   const started = Date.now();

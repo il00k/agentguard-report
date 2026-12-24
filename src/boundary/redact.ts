@@ -8,21 +8,22 @@ const PATTERNS: RegExp[] = [
 
 const QUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|:=|[:=])\s*)(["'])((?:\\.|(?!\2)[^\\\r\n]){8,})\2/gi;
 const UNQUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|:=|[:=])\s*)(?!["'$[]|\[redacted\])(?!(?:true|false|null|none|nil|undefined|changeme|placeholder|example|dummy)\b)[^\s"'#]{8,}/gi;
-const ENV_ASSIGN = /^([ \t]*(?:\d+[ \t]+)?(?:export[ \t]+)?)([A-Z_][A-Z0-9_]{0,127})=(?!["'$])(\S{8,})/gm;
+const ENV_ASSIGN = /^(\uFEFF?[ \t]*(?:\d+[ \t]+)?(?:export[ \t]+)?)([A-Z_][A-Z0-9_]{0,127})=(?!["'$])(\S{8,})/gm;
 const ENV_KEY = /SECRET|TOKEN|PASSWORD|API_KEY/;
 const CODE_ROOT = /^(?:process\.env|os\.environ|req|res|params|body|query|headers|config|settings|this|self|env|ctx|user|input|data|args)(?:\.|\[)/;
 const BRACKET_ENV = /^(?:process\.env|import\.meta\.env|os\.environ|ENV)\[['"][^'"\]]+['"]\]/i;
 // Bare ":" is shared by YAML/config secrets and JS object literals, so only unambiguous runtime reads stay visible.
 const COLON_CODE = /^(?:process\.env(?:\.[A-Za-z_][\w]*|\[)|import\.meta\.env(?:\.[A-Za-z_][\w]*|\[)|os\.environ\b|os\.getenv\b|ENV\[|params(?:\[|:)|req\.(?:body|query|params|headers)\b|request\.(?:args|form|json|headers|GET|POST)\b)/i;
 const INTERPOLATION = /^\{[A-Za-z_][\w.[\]]*\}$/;
-const BRACE_EXPR = /^\{[A-Za-z_]\w*(?:[.[(]|\}$)/;
+const BRACE_VALUE = /^\{[^}\r\n]+\}$/;
+const BRACE_TRUNCATED = /^\{[A-Za-z_]\w*[.[(][^}\r\n]*$/;
+const CONCAT_VALUE = /^\s*\+\s+[A-Za-z_$]/;
 
 function quotedLooksDynamic(value: string, quote: string): boolean {
-  const trimmed = value.trim();
-  if (value.includes("${") || value.includes("#{") || INTERPOLATION.test(value) || BRACE_EXPR.test(value)) {
+  if (value.includes("${") || value.includes("#{") || INTERPOLATION.test(value) || BRACE_VALUE.test(value) || BRACE_TRUNCATED.test(value)) {
     return true;
   }
-  if (trimmed.startsWith("+") && trimmed.endsWith("+")) {
+  if (CONCAT_VALUE.test(value)) {
     return true;
   }
   const other = quote === "\"" ? "'" : "\"";
@@ -56,8 +57,10 @@ export function redactText(value: string): string {
   for (const pattern of PATTERNS) {
     next = next.replace(pattern, "[redacted]");
   }
-  next = next.replace(QUOTED, (full, prefix: string, quote: string, inner: string) => {
-    if (inner === "[redacted]" || quotedLooksDynamic(inner, quote)) {
+  next = next.replace(QUOTED, (full, prefix: string, quote: string, inner: string, offset: number, source: string) => {
+    const ahead = source.slice(offset + full.length, offset + full.length + 120);
+    const truncatedConcat = /^\s*\+/.test(inner) && /^[^+\r\n]{0,120}\+/.test(ahead);
+    if (inner === "[redacted]" || quotedLooksDynamic(inner, quote) || truncatedConcat) {
       return full;
     }
     return `${prefix}${quote}[redacted]${quote}`;
