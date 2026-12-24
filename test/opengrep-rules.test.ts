@@ -95,6 +95,8 @@ test("tightened rules flag unsafe lines and ignore safe literals", { timeout: 12
       "  _, _ = os.ReadFile(filepath.Join(userDir, \"config.json\"))",
       "  _, _ = os.ReadFile(filepath.Join(\"var\", userDir, \"config.json\"))",
       "  _, _ = os.ReadFile(filepath.Join(\"var\", \"lib\", userFile))",
+      "  _, _ = os.ReadFile(filepath.Join(userDir, filepath.Join(\"config\", \"app.json\")))",
+      "  _, _ = os.ReadFile(filepath.Join(filepath.Join(\"a\", \"b\"), userFile))",
       "}",
       "",
     ].join("\n"),
@@ -110,6 +112,10 @@ test("tightened rules flag unsafe lines and ignore safe literals", { timeout: 12
       "fs.readFileSync(path.join(userDir, \"config.json\"));",
       "fs.readFileSync(path.join(__dirname, userDir, \"config.json\"));",
       "fs.readFileSync(path.join(__dirname, \"sub\", userFile));",
+      "fs.readFileSync(path.join(userDir, path.join(\"config\", \"app.json\")));",
+      "fs.readFileSync(path.join(userDir, \"config.json\"), () => path.join(\"a\", \"b\"));",
+      "fs.readFileSync(path.join(path.join(__dirname, \"uploads\"), userFile));",
+      "fs.readFileSync(path.join(userDir, \"config.json\"), () => fs.readFileSync(path.join(\"a\", \"b\")));",
       "const password = \"Enter your password\";",
       "const api_key = \"abcd1234secret\";",
       "",
@@ -125,6 +131,8 @@ test("tightened rules flag unsafe lines and ignore safe literals", { timeout: 12
       "open(os.path.join(user_dir, \"config.json\"))",
       "open(os.path.join(\"var\", user_dir, \"config.json\"))",
       "open(os.path.join(\"var\", \"lib\", user_file))",
+      "open(os.path.join(user_dir, os.path.join(\"config\", \"app.json\")))",
+      "open(os.path.join(os.path.join(\"a\", \"b\"), user_file))",
       "",
     ].join("\n"),
     "comments.rb": [
@@ -171,10 +179,10 @@ test("tightened rules flag unsafe lines and ignore safe literals", { timeout: 12
       .map((finding) => finding.startLine)
       .sort((left, right) => left - right);
     assert.deepEqual(lines("agentguard.go-ssrf", "client.go"), [8]);
-    assert.deepEqual(lines("agentguard.go-path-join", "client.go"), [13, 14, 15]);
-    assert.deepEqual(lines("agentguard.python-path-open", "load.py"), [8, 9, 10]);
-    assert.deepEqual(lines("agentguard.js-path-traversal", "paths.js"), [9, 10, 11]);
-    assert.deepEqual(lines("agentguard.js-hardcoded-secret", "paths.js"), [13]);
+    assert.deepEqual(lines("agentguard.go-path-join", "client.go"), [13, 14, 15, 16, 17]);
+    assert.deepEqual(lines("agentguard.python-path-open", "load.py"), [8, 9, 10, 11, 12]);
+    assert.deepEqual(lines("agentguard.js-path-traversal", "paths.js"), [9, 10, 11, 12, 13, 14, 15]);
+    assert.deepEqual(lines("agentguard.js-hardcoded-secret", "paths.js"), [17]);
     assert.deepEqual(lines("agentguard.python-yaml-load", "load.py"), [3]);
     assert.deepEqual(lines("agentguard.python-hardcoded-secret", "load.py"), [5]);
     assert.deepEqual(lines("agentguard.ruby-backticks", "comments.rb"), [4]);

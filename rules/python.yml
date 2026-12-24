@@ -50,11 +50,21 @@ rules:
       fix: "Resolve the path and refuse any result outside the allowed directory."
     pattern-either:
       - patterns:
-          - pattern: open(os.path.join(..., $USER), ...)
-          - pattern-not-regex: os\.path\.join\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?:\s*,\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))*\s*\)
+          - pattern: open($JOIN, ...)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: \Aos\.path\.join\(
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: ^(?!os\.path\.join\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?:\s*,\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))*\s*\)\Z)
       - patterns:
-          - pattern: open(os.path.join(..., $USER))
-          - pattern-not-regex: os\.path\.join\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?:\s*,\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))*\s*\)
+          - pattern: open($JOIN)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: \Aos\.path\.join\(
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: ^(?!os\.path\.join\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?:\s*,\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))*\s*\)\Z)
 
   - id: agentguard.python-ssrf-urlopen
     languages: [python]

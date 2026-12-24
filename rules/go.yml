@@ -86,14 +86,29 @@ rules:
       fix: "Clean the path and refuse any result outside the allowed directory."
     pattern-either:
       - patterns:
-          - pattern: os.Open(filepath.Join(..., $USER))
-          - pattern-not-regex: filepath\.Join\(\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*\)
+          - pattern: os.Open($JOIN)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: \Afilepath\.Join\(
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: ^(?!filepath\.Join\(\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*\)\Z)
       - patterns:
-          - pattern: os.ReadFile(filepath.Join(..., $USER))
-          - pattern-not-regex: filepath\.Join\(\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*\)
+          - pattern: os.ReadFile($JOIN)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: \Afilepath\.Join\(
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: ^(?!filepath\.Join\(\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*\)\Z)
       - patterns:
-          - pattern: ioutil.ReadFile(filepath.Join(..., $USER))
-          - pattern-not-regex: filepath\.Join\(\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*\)
+          - pattern: ioutil.ReadFile($JOIN)
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: \Afilepath\.Join\(
+          - metavariable-regex:
+              metavariable: $JOIN
+              regex: ^(?!filepath\.Join\(\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*\)\Z)
 
   - id: agentguard.go-md5
     languages: [go]
