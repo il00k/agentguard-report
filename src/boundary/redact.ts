@@ -230,7 +230,8 @@ function quotedLooksDynamic(value: string, quote: string, fstring: boolean): boo
   if (fstring && braceExpressionEnd(value, true)) {
     return true;
   }
-  if (/^\s*\+\s*(?:\(|[A-Za-z_$][\w$]*(?:\.|\[|\())/.test(value)) {
+  const continued = value.trim();
+  if (/^\s+\+/.test(value) || (continued.startsWith("+") && continued.endsWith("+") && continued.length > 2)) {
     return true;
   }
   const other = quote === "\"" ? "'" : "\"";

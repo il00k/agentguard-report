@@ -20,6 +20,7 @@
 - Redaction uses same-line quote parity for SQL concatenation, and brace values stay visible only for identifier expressions.
 - Redaction tracks string and comment state in one scan, keeps raw and method interpolation visible, and leaves continued SQL concatenation unredacted.
 - Redaction treats triple quotes, Python string prefixes, and line-ending quotes correctly, and scans quote indexes after pattern redaction.
+- Redaction masks plus-prefixed quoted secrets and keeps bare SQL concatenation visible on a second pass.
 - Redaction keeps trailing punctuation on code assignments, treats Python `{name}` interpolation as dynamic, and still masks punctuated or dotted config secrets.
 - Redaction keeps colon-style code reads, template expressions, and Go `:=` assignments visible, and masks `:=` secret literals.
 - Bare colon assignments redact unquoted secrets unless the value is an unambiguous runtime or env read, including bracket env reads and `import.meta.env`.

@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { isSecretPath } from "../src/boundary/redact.ts";
 import { parsePublicGitHubRepo } from "../src/boundary/github-url.ts";
+import { readChallengeEvidence } from "../src/boundary/challenge-evidence.ts";
 import { readSnippet } from "../src/boundary/snippet.ts";
 import { reportIdFor, type Report } from "../src/domain/model.ts";
 import { scoreRisk } from "../src/domain/risk.ts";
@@ -34,6 +35,30 @@ test("secret-file snippets include dotenv variants", () => {
   assert.equal(isSecretPath(".env.local"), true);
   assert.equal(isSecretPath("config/.env.production"), true);
   assert.equal(isSecretPath("src/environment.ts"), false);
+});
+
+test("a snippet keeps bare SQL concatenation when the opening quote is outside the window", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-sql-"));
+  fs.writeFileSync(path.join(dir, "app.js"), [
+    `query = "SELECT * FROM users`,
+    "  FROM accounts",
+    "  JOIN roles",
+    `WHERE password = " + password + " AND x=1"`,
+    "",
+  ].join("\n"));
+  const snippet = readSnippet(dir, "app.js", 4, 4);
+  assert.match(snippet, /WHERE password = " \+ password \+ " AND x=1"/);
+  assert.doesNotMatch(snippet, /\[redacted\]/);
+  const evidence = readChallengeEvidence(dir, {
+    path: "app.js",
+    startLine: 4,
+    endLine: 4,
+    title: "sql",
+    message: "concat",
+  });
+  assert.match(evidence, /WHERE password = " \+ password \+ " AND x=1"/);
+  assert.doesNotMatch(evidence, /\[redacted\]/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("a snippet keeps the original line after a multiline private key", () => {

@@ -235,9 +235,11 @@ test("redaction handles triple quotes, prefixes, and continued lines", () => {
   }
   const aws = `note = "hello world"; key = AKIAIOSFODNN7EXAMPLE; password = "supersecret"`;
   assert.equal(redactPreservingLines(aws).includes("supersecret"), false);
-  const continued = `WHERE password = " + req.body.password + " AND x=1"`;
+  assert.equal(redactText(`password = "+user.name"`).includes("+user.name"), false);
+  const continued = `WHERE password = " + password + " AND x=1"`;
   assert.equal(redactText(continued), continued);
-  const full = `query = "SELECT * FROM users\nWHERE password = " + req.body.password + " AND x=1"`;
+  assert.equal(redactText(redactText(continued)), continued);
+  const full = `query = "SELECT * FROM users\nWHERE password = " + password + " AND x=1"`;
   assert.equal(redactPreservingLines(full), full);
 });
 
