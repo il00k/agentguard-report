@@ -14,37 +14,175 @@ const CODE_ROOT = /^(?:process\.env|os\.environ|req|res|params|body|query|header
 const BRACKET_ENV = /^(?:process\.env|import\.meta\.env|os\.environ|ENV)\[['"][^'"\]]+['"]\]/i;
 // Bare ":" is shared by YAML/config secrets and JS object literals, so only unambiguous runtime reads stay visible.
 const COLON_CODE = /^(?:process\.env(?:\.[A-Za-z_][\w]*|\[)|import\.meta\.env(?:\.[A-Za-z_][\w]*|\[)|os\.environ\b|os\.getenv\b|ENV\[|params(?:\[|:)|req\.(?:body|query|params|headers)\b|request\.(?:args|form|json|headers|GET|POST)\b)/i;
-const BRACE_EXPR = /^\{[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\['[^'\r\n]*'\]|\["[^"\r\n]*"\]|\[[0-9]+\]|\(\))*\}$/;
-const BRACE_TRUNCATED = /^\{[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\['[^'\r\n]*'\]|\["[^"\r\n]*"\]|\[[0-9]+\]|\(\))*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[['"]?[^'"\]\r\n]*)?$/;
+type QuoteScan = {
+  closesDouble: Uint8Array;
+  closesSingle: Uint8Array;
+  fstring: Uint8Array;
+};
 
-function lineStart(source: string, offset: number): number {
-  let start = offset;
-  while (start > 0 && source.charCodeAt(start - 1) !== 10) {
-    start -= 1;
-  }
-  return start;
+function isIdentStart(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
 }
 
-function unescapedQuoteCount(source: string, start: number, end: number, quote: string): number {
-  let count = 0;
-  for (let index = start; index < end; index += 1) {
-    if (source.charCodeAt(index) === 92) {
-      index += 1;
+function isIdentPart(code: number): boolean {
+  return isIdentStart(code) || (code >= 48 && code <= 57);
+}
+
+function scanQuotes(source: string): QuoteScan {
+  const closesDouble = new Uint8Array(source.length);
+  const closesSingle = new Uint8Array(source.length);
+  const fstring = new Uint8Array(source.length);
+  let inDouble = false;
+  let inSingle = false;
+  let inComment = false;
+  let escape = false;
+  let lineHasF = 0;
+  for (let index = 0; index < source.length; index += 1) {
+    const code = source.charCodeAt(index);
+    if (code === 10) {
+      inComment = false;
+      escape = false;
+      lineHasF = 0;
       continue;
     }
-    if (source[index] === quote) {
-      count += 1;
+    fstring[index] = lineHasF;
+    if (inComment) {
+      continue;
+    }
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (inDouble || inSingle) {
+      if (code === 92) {
+        escape = true;
+        continue;
+      }
+      if (inDouble && code === 34) {
+        closesDouble[index] = 1;
+        inDouble = false;
+      } else if (inSingle && code === 39) {
+        closesSingle[index] = 1;
+        inSingle = false;
+      }
+      continue;
+    }
+    if (code === 35 || (code === 47 && source.charCodeAt(index + 1) === 47)) {
+      inComment = true;
+      continue;
+    }
+    if ((code === 102 || code === 70) && (source[index + 1] === "\"" || source[index + 1] === "'")) {
+      lineHasF = 1;
+    }
+    if ((code === 114 || code === 82) && (source[index + 1] === "f" || source[index + 1] === "F") && (source[index + 2] === "\"" || source[index + 2] === "'")) {
+      lineHasF = 1;
+    }
+    if ((code === 102 || code === 70) && (source[index + 1] === "r" || source[index + 1] === "R") && (source[index + 2] === "\"" || source[index + 2] === "'")) {
+      lineHasF = 1;
+    }
+    if (code === 34) {
+      inDouble = true;
+    } else if (code === 39 && (index === 0 || !isIdentPart(source.charCodeAt(index - 1)))) {
+      inSingle = true;
     }
   }
-  return count;
+  return { closesDouble, closesSingle, fstring };
 }
 
-function quotedLooksDynamic(value: string, quote: string, source: string, offset: number): boolean {
-  if (value.includes("${") || value.includes("#{") || BRACE_EXPR.test(value)) {
+function readIdent(value: string, index: number): number {
+  if (index >= value.length || !isIdentStart(value.charCodeAt(index))) {
+    return -1;
+  }
+  let next = index + 1;
+  while (next < value.length && isIdentPart(value.charCodeAt(next))) {
+    next += 1;
+  }
+  return next;
+}
+
+function readQuoted(value: string, index: number, quote: string): number {
+  if (value[index] !== quote) {
+    return -1;
+  }
+  let next = index + 1;
+  while (next < value.length && value[next] !== quote && value[next] !== "\n" && value[next] !== "\r") {
+    next += 1;
+  }
+  return value[next] === quote ? next + 1 : -1;
+}
+
+function braceExpressionEnd(value: string, allowTruncated: boolean): boolean {
+  if (value.charCodeAt(0) !== 123) {
+    return false;
+  }
+  let index = readIdent(value, 1);
+  if (index < 0) {
+    return false;
+  }
+  while (index < value.length) {
+    const char = value[index];
+    if (char === "}") {
+      return index === value.length - 1;
+    }
+    if (char === ".") {
+      const next = readIdent(value, index + 1);
+      if (next < 0) {
+        return allowTruncated && index + 1 === value.length;
+      }
+      index = next;
+      continue;
+    }
+    if (char === "[") {
+      const ident = readIdent(value, index + 1);
+      if (ident > 0 && value[ident] === "]") {
+        index = ident + 1;
+        continue;
+      }
+      let digits = index + 1;
+      while (digits < value.length && value.charCodeAt(digits) >= 48 && value.charCodeAt(digits) <= 57) {
+        digits += 1;
+      }
+      if (digits > index + 1 && value[digits] === "]") {
+        index = digits + 1;
+        continue;
+      }
+      const single = readQuoted(value, index + 1, "'");
+      if (single > 0 && value[single] === "]") {
+        index = single + 1;
+        continue;
+      }
+      const double = readQuoted(value, index + 1, "\"");
+      if (double > 0 && value[double] === "]") {
+        index = double + 1;
+        continue;
+      }
+      return allowTruncated;
+    }
+    if (char === "(") {
+      const next = index + 1;
+      if (value[next] === ")") {
+        index = next + 1;
+        continue;
+      }
+      const single = readQuoted(value, next, "'");
+      const double = single < 0 ? readQuoted(value, next, "\"") : -1;
+      const arg = single > 0 ? single : double;
+      if (arg > 0 && value[arg] === ")") {
+        index = arg + 1;
+        continue;
+      }
+      return allowTruncated;
+    }
+    return false;
+  }
+  return allowTruncated;
+}
+
+function quotedLooksDynamic(value: string, quote: string, fstring: boolean): boolean {
+  if (value.includes("${") || value.includes("#{") || braceExpressionEnd(value, false)) {
     return true;
   }
-  const start = lineStart(source, offset);
-  if (BRACE_TRUNCATED.test(value) && /(?:^|[^A-Za-z0-9_])f["']/.test(source.slice(start, offset))) {
+  if (fstring && braceExpressionEnd(value, true)) {
     return true;
   }
   const other = quote === "\"" ? "'" : "\"";
@@ -73,23 +211,22 @@ function unquotedLooksLikeCode(value: string, prefix: string): boolean {
   return CODE_ROOT.test(value) || /^[A-Za-z_][\w.]*\[[^\]]+\]/.test(value) || /^[A-Za-z_][\w.]*\(/.test(value);
 }
 
-export function redactText(value: string): string {
-  let next = value;
-  for (const pattern of PATTERNS) {
-    next = next.replace(pattern, "[redacted]");
-  }
-  next = next.replace(QUOTED, (full, prefix: string, quote: string, inner: string, offset: number, source: string) => {
-    const start = lineStart(source, offset);
-    const keyQuoted = offset > start && (source[offset - 1] === "\"" || source[offset - 1] === "'");
-    if (!keyQuoted && (unescapedQuoteCount(source, start, offset, quote) & 1) === 1) {
+function redactQuoted(value: string, scan: QuoteScan, base: number): string {
+  return value.replace(QUOTED, (full, prefix: string, quote: string, inner: string, offset: number) => {
+    const quoteAt = base + offset + prefix.length;
+    const closes = quote === "\"" ? scan.closesDouble[quoteAt] : scan.closesSingle[quoteAt];
+    if (closes === 1) {
       return full;
     }
-    if (inner === "[redacted]" || quotedLooksDynamic(inner, quote, source, offset)) {
+    if (inner === "[redacted]" || quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
       return full;
     }
     return `${prefix}${quote}[redacted]${quote}`;
   });
-  next = next.replace(UNQUOTED, (full, prefix: string, offset: number, source: string) => {
+}
+
+function redactAssignments(value: string): string {
+  const next = value.replace(UNQUOTED, (full, prefix: string, offset: number, source: string) => {
     const assigned = full.slice(prefix.length);
     const trailing = trailingPunctuation(assigned);
     const core = trailing.length === 0 ? assigned : assigned.slice(0, -trailing.length);
@@ -99,19 +236,40 @@ export function redactText(value: string): string {
     }
     return `${prefix}[redacted]${trailing}`;
   });
-  next = next.replace(ENV_ASSIGN, (full, lead: string, key: string, secret: string) => {
+  return next.replace(ENV_ASSIGN, (full, lead: string, key: string, secret: string) => {
     if (!ENV_KEY.test(key) || secret === "[redacted]") {
       return full;
     }
     return `${lead}${key}=[redacted]`;
   });
+}
+
+function redactPatterns(value: string): string {
+  let next = value;
+  for (const pattern of PATTERNS) {
+    next = next.replace(pattern, "[redacted]");
+  }
   return next;
 }
 
+export function redactText(value: string): string {
+  const next = redactPatterns(value);
+  return redactAssignments(redactQuoted(next, scanQuotes(next), 0));
+}
+
 export function redactPreservingLines(text: string): string {
+  const scan = scanQuotes(text);
   let insideKey = false;
+  let base = 0;
   return text.split(/\r?\n/).map((line) => {
-    const redacted = redactText(line);
+    const redacted = redactAssignments(redactQuoted(redactPatterns(line), scan, base));
+    base += line.length;
+    if (text.charCodeAt(base) === 13) {
+      base += 1;
+    }
+    if (text.charCodeAt(base) === 10) {
+      base += 1;
+    }
     if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(line)) {
       insideKey = true;
     }

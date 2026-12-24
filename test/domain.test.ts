@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { redactText } from "../src/boundary/redact.ts";
+import { redactPreservingLines, redactText } from "../src/boundary/redact.ts";
 import { explanationsFromModel, fallbackExplanation } from "../src/domain/explain.ts";
 import { emptyHints, type RawFinding } from "../src/domain/model.ts";
 import { normalizeFindings } from "../src/domain/normalize.ts";
@@ -184,6 +184,41 @@ test("redaction masks BOM env lines and brace-prefixed secrets", () => {
   assert.equal(redactText(`password = '{password}'`), `password = '{password}'`);
   const flask = `f"SELECT * FROM users where password = '{request.form['password']}'"`;
   assert.equal(redactText(flask), flask);
+});
+
+test("redaction keeps quote context, interpolation, and linear scans", () => {
+  const hidden = [
+    `it's password = 'supersecret'`,
+    `// don't password = 'supersecret'`,
+    `# don't use password = 'supersecret'`,
+    `note = "it's"; password = 'supersecret'`,
+  ];
+  for (const sample of hidden) {
+    const once = redactText(sample);
+    assert.equal(once.includes("supersecret"), false, sample);
+    assert.match(once, /\[redacted\]/);
+  }
+  const kept = [
+    `note = "don't"; db.query('SELECT * FROM u WHERE password = ' + req.body.password + ' AND x=1')`,
+    `rf"SELECT * FROM u WHERE password = '{request.form['password']}'"`,
+    `fr"SELECT * FROM u WHERE password = '{request.form['password']}'"`,
+    `F"SELECT * FROM u WHERE password = '{request.form['password']}'"`,
+    `password = '{user[name]}'`,
+    `password = "{user[name]}"`,
+    `f"SELECT * FROM u WHERE password = '{request.form.get('password')}'"`,
+  ];
+  for (const sample of kept) {
+    assert.equal(redactText(sample), sample, sample);
+  }
+  const continued = `query = "SELECT * FROM users\nWHERE password = " + req.body.password + " AND x=1"`;
+  assert.equal(redactText(continued), continued);
+  assert.equal(redactPreservingLines(continued), continued);
+  const many = `password = "supersecret"; `.repeat(40_000);
+  const started = Date.now();
+  const redacted = redactText(many);
+  const elapsed = Date.now() - started;
+  assert.equal(redacted.includes("supersecret"), false);
+  assert.ok(elapsed < 1000, `redactText took ${String(elapsed)} ms`);
 });
 
 test("redaction uses quote context instead of plus heuristics", () => {
