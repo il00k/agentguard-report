@@ -186,6 +186,36 @@ test("redaction masks BOM env lines and brace-prefixed secrets", () => {
   assert.equal(redactText(flask), flask);
 });
 
+test("redaction uses quote context instead of plus heuristics", () => {
+  const hidden = [
+    `password = "+supersecret"`,
+    `password = "+abc12345" + "def"`,
+    `password = "+ supersecret"`,
+    `password = "{12345678}"`,
+    `secret = '{"api_key":"realkey123"}'`,
+    `password = "{user.name}ActualSecret"`,
+  ];
+  for (const sample of hidden) {
+    const once = redactText(sample);
+    assert.equal(once.includes("supersecret"), false, sample);
+    assert.equal(once.includes("+abc12345"), false, sample);
+    assert.equal(once.includes("{12345678}"), false, sample);
+    assert.equal(once.includes("realkey123"), false, sample);
+    assert.equal(once.includes("ActualSecret"), false, sample);
+    assert.match(once, /\[redacted\]/);
+  }
+  const kept = [
+    `db.query("SELECT * FROM u WHERE password = " + req.body.password + " AND x=1")`,
+    `db.query("SELECT * FROM u WHERE password = "+req.body.password+" AND x=1")`,
+    `db.query("SELECT * FROM u WHERE password = " + req.body["password"] + " AND x=1")`,
+    `f"SELECT * FROM u WHERE password = '{request.form['password']}'"`,
+    `password = '{password}'`,
+  ];
+  for (const sample of kept) {
+    assert.equal(redactText(sample), sample, sample);
+  }
+});
+
 test("ENV redaction stays linear on a 1 MB keyword line", () => {
   const line = "SECRET".repeat(Math.ceil(1_000_000 / 6)).slice(0, 1_000_000);
   const started = Date.now();

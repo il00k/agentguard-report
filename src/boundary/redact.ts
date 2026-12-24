@@ -14,16 +14,37 @@ const CODE_ROOT = /^(?:process\.env|os\.environ|req|res|params|body|query|header
 const BRACKET_ENV = /^(?:process\.env|import\.meta\.env|os\.environ|ENV)\[['"][^'"\]]+['"]\]/i;
 // Bare ":" is shared by YAML/config secrets and JS object literals, so only unambiguous runtime reads stay visible.
 const COLON_CODE = /^(?:process\.env(?:\.[A-Za-z_][\w]*|\[)|import\.meta\.env(?:\.[A-Za-z_][\w]*|\[)|os\.environ\b|os\.getenv\b|ENV\[|params(?:\[|:)|req\.(?:body|query|params|headers)\b|request\.(?:args|form|json|headers|GET|POST)\b)/i;
-const INTERPOLATION = /^\{[A-Za-z_][\w.[\]]*\}$/;
-const BRACE_VALUE = /^\{[^}\r\n]+\}$/;
-const BRACE_TRUNCATED = /^\{[A-Za-z_]\w*[.[(][^}\r\n]*$/;
-const CONCAT_VALUE = /^\s*\+\s+[A-Za-z_$]/;
+const BRACE_EXPR = /^\{[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\['[^'\r\n]*'\]|\["[^"\r\n]*"\]|\[[0-9]+\]|\(\))*\}$/;
+const BRACE_TRUNCATED = /^\{[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\['[^'\r\n]*'\]|\["[^"\r\n]*"\]|\[[0-9]+\]|\(\))*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[['"]?[^'"\]\r\n]*)?$/;
 
-function quotedLooksDynamic(value: string, quote: string): boolean {
-  if (value.includes("${") || value.includes("#{") || INTERPOLATION.test(value) || BRACE_VALUE.test(value) || BRACE_TRUNCATED.test(value)) {
+function lineStart(source: string, offset: number): number {
+  let start = offset;
+  while (start > 0 && source.charCodeAt(start - 1) !== 10) {
+    start -= 1;
+  }
+  return start;
+}
+
+function unescapedQuoteCount(source: string, start: number, end: number, quote: string): number {
+  let count = 0;
+  for (let index = start; index < end; index += 1) {
+    if (source.charCodeAt(index) === 92) {
+      index += 1;
+      continue;
+    }
+    if (source[index] === quote) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function quotedLooksDynamic(value: string, quote: string, source: string, offset: number): boolean {
+  if (value.includes("${") || value.includes("#{") || BRACE_EXPR.test(value)) {
     return true;
   }
-  if (CONCAT_VALUE.test(value)) {
+  const start = lineStart(source, offset);
+  if (BRACE_TRUNCATED.test(value) && /(?:^|[^A-Za-z0-9_])f["']/.test(source.slice(start, offset))) {
     return true;
   }
   const other = quote === "\"" ? "'" : "\"";
@@ -58,9 +79,12 @@ export function redactText(value: string): string {
     next = next.replace(pattern, "[redacted]");
   }
   next = next.replace(QUOTED, (full, prefix: string, quote: string, inner: string, offset: number, source: string) => {
-    const ahead = source.slice(offset + full.length, offset + full.length + 120);
-    const truncatedConcat = /^\s*\+/.test(inner) && /^[^+\r\n]{0,120}\+/.test(ahead);
-    if (inner === "[redacted]" || quotedLooksDynamic(inner, quote) || truncatedConcat) {
+    const start = lineStart(source, offset);
+    const keyQuoted = offset > start && (source[offset - 1] === "\"" || source[offset - 1] === "'");
+    if (!keyQuoted && (unescapedQuoteCount(source, start, offset, quote) & 1) === 1) {
+      return full;
+    }
+    if (inner === "[redacted]" || quotedLooksDynamic(inner, quote, source, offset)) {
       return full;
     }
     return `${prefix}${quote}[redacted]${quote}`;

@@ -17,6 +17,7 @@
 ### Fixed
 
 - Redaction leaves SQL interpolation, concatenation, and code assignments visible, and ENV matching stays linear on long lines.
+- Redaction uses same-line quote parity for SQL concatenation, and brace values stay visible only for identifier expressions.
 - Redaction keeps trailing punctuation on code assignments, treats Python `{name}` interpolation as dynamic, and still masks punctuated or dotted config secrets.
 - Redaction keeps colon-style code reads, template expressions, and Go `:=` assignments visible, and masks `:=` secret literals.
 - Bare colon assignments redact unquoted secrets unless the value is an unambiguous runtime or env read, including bracket env reads and `import.meta.env`.
