@@ -243,6 +243,8 @@ test("redaction handles triple quotes, prefixes, and continued lines", () => {
   assert.equal(redactPreservingLines(compact), compact);
   assert.equal(redactText(`note = "unterminated\npassword = "+supersecret"`).includes("+supersecret"), false);
   assert.equal(redactText(`note = "unterminated\npassword = "MyPass+123"`).includes("MyPass+123"), false);
+  const call = `query = "SELECT * FROM users\nWHERE password = " + getPassword("x") + " AND x=1"`;
+  assert.equal(redactPreservingLines(call), call);
   const aws = `note = "hello world"; key = AKIAIOSFODNN7EXAMPLE; password = "supersecret"`;
   assert.equal(redactPreservingLines(aws).includes("supersecret"), false);
   assert.equal(redactText(`password = "+user.name"`).includes("+user.name"), false);

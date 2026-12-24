@@ -288,7 +288,7 @@ function redactQuoted(value: string, scan: QuoteScan, base: number): string {
     const closes = quote === "\"" ? scan.closesDouble[quoteAt] : scan.closesSingle[quoteAt];
     if (closes === 1) {
       const continuedClose = quote === "\"" ? scan.continuedDouble[quoteAt] : scan.continuedSingle[quoteAt];
-      const continuedConcat = /^\s*\+/.test(inner) && (/\+\s*$/.test(inner) || /\[[^\]]*$/.test(inner));
+      const continuedConcat = /^\s*\+/.test(inner) && (/\+\s*$/.test(inner) || /[[(.]$/.test(inner.trim()));
       if (continuedClose === 1 && inner !== "[redacted]" && !continuedConcat && !quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
         return `${prefix}${quote}[redacted]${quote}`;
       }
