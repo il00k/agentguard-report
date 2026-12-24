@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- Redaction leaves SQL interpolation, concatenation, and code assignments visible, and ENV matching stays linear on long lines.
+- Path-join rules follow imported `join` names and Go import aliases.
+- Grouped lockfile findings keep `uniqueCveCount` through the scan pipeline.
 - A partial challenge reply is no longer reported as a completed pass.
 - A scan with no findings skips the challenge pass and does not look all-clear.
 - HIGH severity labels meet 4.5:1 contrast.

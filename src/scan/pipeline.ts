@@ -162,7 +162,7 @@ export async function scanDirectory(input: {
         explanation,
         signal: finding.signal,
         ...(finding.dependencyRefs === undefined ? {} : { dependencyRefs: finding.dependencyRefs }),
-        ...(finding.groupedCves === undefined ? {} : { groupedCves: finding.groupedCves, cveCount: finding.cveCount }),
+        ...(finding.groupedCves === undefined ? {} : { groupedCves: finding.groupedCves, cveCount: finding.cveCount, uniqueCveCount: finding.uniqueCveCount }),
       };
     });
     const challengeSecret = input.challengeKey?.read();

@@ -6,18 +6,50 @@ const PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 
-const QUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(["'])(?:\\.|(?!\2)[^\\\r\n]){8,}\2/gi;
-const ENV = /^(\s*(?:\d+\s+)?(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY)[A-Z0-9_]*=)(?!["'$])\S{8,}/gm;
+const QUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(["'])((?:\\.|(?!\2)[^\\\r\n]){8,})\2/gi;
 const UNQUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(?!["'$[]|\[redacted\])(?!(?:true|false|null|none|nil|undefined|changeme|placeholder|example|dummy)\b)(?![A-Za-z_][\w.]*\s*\()[^\s"'#]{8,}/gi;
+const ENV_ASSIGN = /^(\s*(?:\d+\s+)?(?:export\s+)?)([A-Z][A-Z0-9_]{0,127})=(?!["'$])(\S{8,})/gm;
+const ENV_KEY = /SECRET|TOKEN|PASSWORD|API_KEY/;
+const MEMBER_ACCESS = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
+
+function quotedLooksDynamic(value: string): boolean {
+  return value.includes("${") || value.includes("#{") || /['"]\s*\+|\+\s*['"]/.test(value);
+}
+
+function unquotedLooksLikeCode(value: string): boolean {
+  if (/[[\]()]/.test(value)) {
+    return true;
+  }
+  if (!MEMBER_ACCESS.test(value)) {
+    return false;
+  }
+  return value.split(".").every((part) => part.length < 20);
+}
 
 export function redactText(value: string): string {
   let next = value;
   for (const pattern of PATTERNS) {
     next = next.replace(pattern, "[redacted]");
   }
-  next = next.replace(QUOTED, "$1$2[redacted]$2");
-  next = next.replace(UNQUOTED, "$1[redacted]");
-  next = next.replace(ENV, "$1[redacted]");
+  next = next.replace(QUOTED, (full, prefix: string, quote: string, inner: string) => {
+    if (inner === "[redacted]" || quotedLooksDynamic(inner)) {
+      return full;
+    }
+    return `${prefix}${quote}[redacted]${quote}`;
+  });
+  next = next.replace(UNQUOTED, (full, prefix: string) => {
+    const assigned = full.slice(prefix.length);
+    if (assigned === "[redacted]" || unquotedLooksLikeCode(assigned)) {
+      return full;
+    }
+    return `${prefix}[redacted]`;
+  });
+  next = next.replace(ENV_ASSIGN, (full, lead: string, key: string, secret: string) => {
+    if (!ENV_KEY.test(key) || secret === "[redacted]") {
+      return full;
+    }
+    return `${lead}${key}=[redacted]`;
+  });
   return next;
 }
 

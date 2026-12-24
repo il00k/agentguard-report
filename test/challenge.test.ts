@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
   CHALLENGE_MODELS,
@@ -466,6 +469,50 @@ test("challenge requests carry advisory titles and cannot clear a multi-advisory
   }, { apiKey: KEY, provider: "openai" });
   assert.match(hugeBody, /\d+ of 3 advisories included/);
   assert.equal(hugeBody.includes("2 of 3") || hugeBody.includes("1 of 3"), true);
+});
+
+test("challenge requests keep SQL injection interpolations visible", async () => {
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-challenge-inject-"));
+  fs.writeFileSync(
+    path.join(repoDir, "app.js"),
+    "db.query(\"SELECT * FROM users WHERE password = '\" + req.body.password + \"'\");\n",
+  );
+  fs.writeFileSync(
+    path.join(repoDir, "app.rb"),
+    "User.where(\"password = '#{params[:password]}'\")\n",
+  );
+  const bodies: string[] = [];
+  try {
+    await challengeFindings([
+      {
+        ...finding("js-sql"),
+        path: "app.js",
+        startLine: 1,
+        endLine: 1,
+        snippet: "db.query(\"SELECT * FROM users WHERE password = '\" + req.body.password + \"'\");",
+        title: "sql concat",
+        message: "SQL concatenates a request value.",
+      },
+      {
+        ...finding("rb-sql"),
+        path: "app.rb",
+        startLine: 1,
+        endLine: 1,
+        snippet: "User.where(\"password = '#{params[:password]}'\")",
+        title: "sql interpolation",
+        message: "SQL interpolates a request value.",
+      },
+    ], async (_url, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
+    }, { apiKey: KEY, provider: "openai", repoDir });
+    const body = bodies.join("\n");
+    assert.match(body, /req\.body\.password/);
+    assert.match(body, /params\[:password\]/);
+    assert.equal(body.includes("password = '[redacted]'"), false);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
 });
 
 test("a scan with zero findings skips the challenge pass and does not call the model", async () => {

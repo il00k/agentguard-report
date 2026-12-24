@@ -203,3 +203,70 @@ test("tightened rules flag unsafe lines and ignore safe literals", { timeout: 12
     fs.rmSync(homeDir, { recursive: true, force: true });
   }
 });
+
+test("path-join rules follow import aliases and keep literal joins clean", { timeout: 120_000 }, async (t) => {
+  if (resolveBinary("opengrep") === undefined) {
+    if (requireEngines) {
+      assert.fail("opengrep is required in this environment");
+    }
+    t.skip("opengrep is not installed");
+    return;
+  }
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-alias-"));
+  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-alias-home-"));
+  const files: Record<string, string> = {
+    "alias.js": [
+      "import { join } from \"path\";",
+      "import fs from \"fs\";",
+      "fs.readFileSync(join(userDir, \"config.json\"));",
+      "fs.readFileSync(join(\"var\", \"config.json\"));",
+      "fs.readFileSync(join(join(\"a\", \"b\"), userFile));",
+      "fs.readFileSync(join(join(\"a\", \"b\"), \"c\"));",
+      "",
+    ].join("\n"),
+    "alias.py": [
+      "from os import path",
+      "open(path.join(user_dir, \"config.json\"))",
+      "open(path.join(\"var\", \"config.json\"))",
+      "open(path.join(path.join(\"a\", \"b\"), user_file))",
+      "open(path.join(path.join(\"a\", \"b\"), \"c\"))",
+      "",
+    ].join("\n"),
+    "alias.go": [
+      "package main",
+      "import (",
+      "  \"os\"",
+      "  fp \"path/filepath\"",
+      ")",
+      "func paths(userDir, userFile string) {",
+      "  _, _ = os.ReadFile(fp.Join(userDir, \"config.json\"))",
+      "  _, _ = os.ReadFile(fp.Join(\"var\", \"config.json\"))",
+      "  _, _ = os.ReadFile(fp.Join(fp.Join(\"a\", \"b\"), userFile))",
+      "  _, _ = os.ReadFile(fp.Join(fp.Join(\"a\", \"b\"), \"c\"))",
+      "}",
+      "",
+    ].join("\n"),
+  };
+  try {
+    for (const [name, source] of Object.entries(files)) {
+      fs.writeFileSync(path.join(repoDir, name), source);
+    }
+    const run = await opengrepPlugin.scan({
+      repoDir,
+      homeDir,
+      rulesDir: path.join(root, "rules"),
+      trivyCacheDir: homeDir,
+    });
+    assert.equal(run.status.state, "ok", run.status.detail);
+    const lines = (ruleId: string, file: string) => run.findings
+      .filter((finding) => finding.ruleId === ruleId && finding.path === file)
+      .map((finding) => finding.startLine)
+      .sort((left, right) => left - right);
+    assert.deepEqual(lines("agentguard.js-path-traversal", "alias.js"), [3, 5]);
+    assert.deepEqual(lines("agentguard.python-path-open", "alias.py"), [2, 4]);
+    assert.deepEqual(lines("agentguard.go-path-join", "alias.go"), [7, 9]);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(homeDir, { recursive: true, force: true });
+  }
+});

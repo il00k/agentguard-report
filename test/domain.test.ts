@@ -53,6 +53,39 @@ test("generic secret assignments are masked and non-secrets stay unchanged", () 
   assert.equal(redactText("api_key=$FROM_ENV"), "api_key=$FROM_ENV");
 });
 
+test("redaction keeps injection expressions and code assignments visible", () => {
+  const kept = [
+    `db.query("SELECT * FROM users WHERE password = '" + req.body.password + "'")`,
+    `User.where("password = '#{params[:password]}'")`,
+    "db.query(\"SELECT * FROM t WHERE token = '${req.query.token}'\")",
+    "const token = process.env.API_TOKEN",
+    "user.password = params[:user][:password]",
+    "password = req.body.password",
+  ];
+  for (const sample of kept) {
+    assert.equal(redactText(sample), sample, sample);
+  }
+  assert.equal(redactText('password = "supersecret"').includes("supersecret"), false);
+  assert.equal(redactText("password: supersecret").includes("supersecret"), false);
+  assert.equal(redactText("API_KEY=supersecretvalue").includes("supersecretvalue"), false);
+  assert.equal(redactText("token: abcdefgh").includes("abcdefgh"), false);
+});
+
+test("ENV redaction stays linear on a 1 MB keyword line", () => {
+  const line = "SECRET".repeat(Math.ceil(1_000_000 / 6)).slice(0, 1_000_000);
+  const started = Date.now();
+  const redacted = redactText(line);
+  const elapsed = Date.now() - started;
+  assert.equal(redacted, line);
+  assert.ok(elapsed < 1000, `redactText took ${String(elapsed)} ms`);
+  const quoted = `password = "${"a".repeat(1_000_000)}`;
+  const unquoted = `password: ${"a".repeat(1_000_000)}`;
+  const quotedStarted = Date.now();
+  redactText(quoted);
+  redactText(unquoted);
+  assert.ok(Date.now() - quotedStarted < 1000);
+});
+
 test("tags a non-AI finding with OWASP Top 10 and leaves LLM/MCP empty", () => {
   const tags = tagFinding(raw({ engine: "shellcheck", ruleId: "SC2086", hints: emptyHints() }));
   assert.match(tags.top10[0], /^A0/);

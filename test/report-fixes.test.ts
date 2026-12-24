@@ -10,8 +10,10 @@ import { MAX_GROUPED_CVES, normalizeFindings } from "../src/domain/normalize.ts"
 import { tagFinding } from "../src/domain/owasp.ts";
 import { signalOf } from "../src/domain/signal.ts";
 import { reportToPdf } from "../src/domain/pdf-export.ts";
+import { reportToSarif } from "../src/domain/sarif-export.ts";
 import { resolveBinary } from "../src/process/which.ts";
 import { detectAiConfig } from "../src/scan/ai-surface.ts";
+import { materializePlantedFixture } from "../src/scan/fixture.ts";
 import { scanDirectory } from "../src/scan/pipeline.ts";
 import { opengrepPlugin } from "../src/scanners/opengrep.ts";
 import { parseTrivy } from "../src/scanners/parsers.ts";
@@ -707,6 +709,45 @@ test("194 lockfile advisories stay aligned and SARIF keeps each title", async ()
   assert.match(text, /CVE-2024-0000/);
   assert.match(text.replace(/\s+/g, " "), /194 advisories \(193 unique IDs\)/);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("pipeline keeps uniqueCveCount on JSON, PDF, SARIF, and the count line", { timeout: 180_000 }, async (t) => {
+  if (resolveBinary("trivy") === undefined) {
+    if (requireEngines) {
+      assert.fail("trivy is required in this environment");
+    }
+    t.skip("trivy is not installed");
+    return;
+  }
+  const planted = await materializePlantedFixture();
+  try {
+    const report = await scanDirectory({
+      repoDir: planted.dir,
+      source: { kind: "fixture", name: "planted-agent" },
+      commitSha: null,
+      rulesDir: path.join(root, "rules"),
+      trivyCacheDir: process.env.TRIVY_CACHE_DIR ?? path.join(root, "data", "trivy-cache"),
+    });
+    const grouped = report.findings.find((finding) => (finding.groupedCves?.length ?? 0) > 0);
+    assert.ok(grouped, "planted lockfile produced no grouped advisories");
+    assert.equal(typeof grouped.uniqueCveCount, "number");
+    const json = JSON.parse(JSON.stringify(report)) as Report;
+    const jsonGrouped = json.findings.find((finding) => finding.id === grouped.id);
+    assert.equal(jsonGrouped?.uniqueCveCount, grouped.uniqueCveCount);
+    const sarif = reportToSarif(report) as { runs: { results: { properties?: { uniqueCveCount?: number } }[] }[] };
+    assert.equal(sarif.runs[0]?.results.some((result) => result.properties?.uniqueCveCount === grouped.uniqueCveCount), true);
+    const pdf = await reportToPdf(report);
+    const document = await getDocumentProxy(new Uint8Array(pdf));
+    const { text } = await extractText(document, { mergePages: true });
+    const count = grouped.cveCount ?? 0;
+    const unique = grouped.uniqueCveCount ?? 0;
+    const label = unique === count
+      ? `${String(count)} ${count === 1 ? "advisory" : "advisories"}`
+      : `${String(count)} advisories (${String(unique)} unique ${unique === 1 ? "ID" : "IDs"})`;
+    assert.match(text.replace(/\s+/g, " "), new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  } finally {
+    await planted.cleanup();
+  }
 });
 
 test("grouped CVE payload clips descriptions and keeps the exact total count", () => {
