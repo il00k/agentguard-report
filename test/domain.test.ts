@@ -71,6 +71,44 @@ test("redaction keeps injection expressions and code assignments visible", () =>
   assert.equal(redactText("token: abcdefgh").includes("abcdefgh"), false);
 });
 
+test("redaction keeps code punctuation and interpolations without hiding literal secrets", () => {
+  const kept = [
+    "password = req.body.password;",
+    "const token = process.env.API_TOKEN;",
+    `f"SELECT * FROM users WHERE password = '{password}'"`,
+    "password = '{password}'",
+    `db.query("SELECT * FROM users WHERE password = '" + req.body.password + "'")`,
+    "const token = process.env.API_TOKEN",
+    "password = req.body.password",
+  ];
+  for (const sample of kept) {
+    assert.equal(redactText(sample), sample, sample);
+  }
+  const hidden = [
+    "password: hunter2(abc)",
+    "token: abc[def]gh",
+    "password: correct.horse.battery",
+    "token: abcdefgh.ijklmnop",
+    `password = "abc'+defghij"`,
+    `password = 'abc"+defghij'`,
+    `password = "s3cr3t{value}"`,
+    "_SECRET_VALUE=supersecret",
+  ];
+  for (const sample of hidden) {
+    const once = redactText(sample);
+    assert.equal(once.includes("hunter2(abc)"), false, sample);
+    assert.equal(once.includes("abc[def]gh"), false, sample);
+    assert.equal(once.includes("correct.horse.battery"), false, sample);
+    assert.equal(once.includes("abcdefgh.ijklmnop"), false, sample);
+    assert.equal(once.includes("abc'+defghij"), false, sample);
+    assert.equal(once.includes(`abc"+defghij`), false, sample);
+    assert.equal(once.includes("s3cr3t{value}"), false, sample);
+    assert.equal(once.includes("supersecret"), false, sample);
+    assert.match(once, /\[redacted\]/);
+    assert.equal(redactText(once), once);
+  }
+});
+
 test("ENV redaction stays linear on a 1 MB keyword line", () => {
   const line = "SECRET".repeat(Math.ceil(1_000_000 / 6)).slice(0, 1_000_000);
   const started = Date.now();

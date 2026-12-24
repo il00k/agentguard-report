@@ -7,23 +7,29 @@ const PATTERNS: RegExp[] = [
 ];
 
 const QUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(["'])((?:\\.|(?!\2)[^\\\r\n]){8,})\2/gi;
-const UNQUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(?!["'$[]|\[redacted\])(?!(?:true|false|null|none|nil|undefined|changeme|placeholder|example|dummy)\b)(?![A-Za-z_][\w.]*\s*\()[^\s"'#]{8,}/gi;
-const ENV_ASSIGN = /^(\s*(?:\d+\s+)?(?:export\s+)?)([A-Z][A-Z0-9_]{0,127})=(?!["'$])(\S{8,})/gm;
+const UNQUOTED = /((?:password|passwd|secret|secret[_-]?key(?:[_-]?base)?|api[_-]?key|token)["']?\s*(?:=>|[:=])\s*)(?!["'$[]|\[redacted\])(?!(?:true|false|null|none|nil|undefined|changeme|placeholder|example|dummy)\b)[^\s"'#]{8,}/gi;
+const ENV_ASSIGN = /^(\s*(?:\d+\s+)?(?:export\s+)?)([A-Z_][A-Z0-9_]{0,127})=(?!["'$])(\S{8,})/gm;
 const ENV_KEY = /SECRET|TOKEN|PASSWORD|API_KEY/;
 const MEMBER_ACCESS = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
+const CODE_ROOT = /^(?:process\.env|os\.environ|req|res|params|body|query|headers|config|settings|this|self|env|ctx|user|input|data|args)(?:\.|\[)/;
+const INTERPOLATION = /^\{[A-Za-z_][\w.[\]]*\}$/;
 
-function quotedLooksDynamic(value: string): boolean {
-  return value.includes("${") || value.includes("#{") || /['"]\s*\+|\+\s*['"]/.test(value);
-}
-
-function unquotedLooksLikeCode(value: string): boolean {
-  if (/[[\]()]/.test(value)) {
+function quotedLooksDynamic(value: string, quote: string): boolean {
+  if (value.includes("${") || value.includes("#{") || INTERPOLATION.test(value)) {
     return true;
   }
-  if (!MEMBER_ACCESS.test(value)) {
+  const other = quote === "\"" ? "'" : "\"";
+  return new RegExp(`^\\${other}\\s*\\+`).test(value) || new RegExp(`\\+\\s*\\${other}$`).test(value);
+}
+
+function unquotedLooksLikeCode(value: string, prefix: string): boolean {
+  if (!/(?:=>|=)\s*$/.test(prefix)) {
     return false;
   }
-  return value.split(".").every((part) => part.length < 20);
+  if (CODE_ROOT.test(value) || /^[A-Za-z_][\w.]*\[[^\]]+\]/.test(value) || /^[A-Za-z_][\w.]*\(/.test(value)) {
+    return true;
+  }
+  return MEMBER_ACCESS.test(value) && value.split(".").some((part) => /^[A-Z][A-Z0-9_]*$/.test(part));
 }
 
 export function redactText(value: string): string {
@@ -32,17 +38,19 @@ export function redactText(value: string): string {
     next = next.replace(pattern, "[redacted]");
   }
   next = next.replace(QUOTED, (full, prefix: string, quote: string, inner: string) => {
-    if (inner === "[redacted]" || quotedLooksDynamic(inner)) {
+    if (inner === "[redacted]" || quotedLooksDynamic(inner, quote)) {
       return full;
     }
     return `${prefix}${quote}[redacted]${quote}`;
   });
   next = next.replace(UNQUOTED, (full, prefix: string) => {
     const assigned = full.slice(prefix.length);
-    if (assigned === "[redacted]" || unquotedLooksLikeCode(assigned)) {
+    const trailing = /[;,]+$/.exec(assigned)?.[0] ?? "";
+    const core = trailing.length === 0 ? assigned : assigned.slice(0, -trailing.length);
+    if (core === "[redacted]" || unquotedLooksLikeCode(core, prefix)) {
       return full;
     }
-    return `${prefix}[redacted]`;
+    return `${prefix}[redacted]${trailing}`;
   });
   next = next.replace(ENV_ASSIGN, (full, lead: string, key: string, secret: string) => {
     if (!ENV_KEY.test(key) || secret === "[redacted]") {

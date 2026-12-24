@@ -17,6 +17,7 @@
 ### Fixed
 
 - Redaction leaves SQL interpolation, concatenation, and code assignments visible, and ENV matching stays linear on long lines.
+- Redaction keeps trailing punctuation on code assignments, treats Python `{name}` interpolation as dynamic, and still masks punctuated or dotted config secrets.
 - Path-join rules follow imported `join` names and Go import aliases.
 - Grouped lockfile findings keep `uniqueCveCount` through the scan pipeline.
 - A partial challenge reply is no longer reported as a completed pass.
