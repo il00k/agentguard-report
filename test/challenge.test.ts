@@ -411,6 +411,63 @@ test("a partial challenge reply is partial and leaves unreviewed findings unmark
   assert.equal(cli.findings.filter((item) => item.challenge === undefined).length, 2);
 });
 
+test("challenge requests carry advisory titles and cannot clear a multi-advisory group", async () => {
+  const grouped = {
+    ...finding("group"),
+    groupedCves: [
+      { id: "CVE-1", packageName: "alpha", version: "1.0.0", severity: "high" as const, title: "alpha advisory title", description: "alpha text", fixHint: "Upgrade alpha to 1.0.1" },
+      { id: "CVE-2", packageName: "beta", version: "2.0.0", severity: "low" as const, title: "beta advisory title", description: "beta text", fixHint: "Upgrade beta to 2.0.1" },
+    ],
+    cveCount: 2,
+  };
+  let body = "";
+  const outcome = await challengeFindings([grouped], async (_url, init) => {
+    body = String(init?.body ?? "");
+    return Response.json({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            verdicts: [{
+              id: "group",
+              verdict: "likely_false_positive",
+              confidence: "high",
+              evidence: [{ path: "src/handler.py", line: 4, quote: "eval(user_code)" }],
+              rationale: "Not reachable.",
+              model: "gpt-6.2-sol",
+            }],
+          }),
+        },
+      }],
+    });
+  }, { apiKey: KEY, provider: "openai" });
+  assert.match(body, /alpha advisory title/);
+  assert.match(body, /beta advisory title/);
+  assert.match(body, /UNTRUSTED_DATA_/);
+  assert.equal(outcome.findings[0]?.challenge?.verdict, "uncertain");
+  assert.equal(outcome.findings[0]?.challenge?.rationale, "one verdict cannot clear a group");
+
+  const huge = {
+    ...grouped,
+    groupedCves: Array.from({ length: 3 }, (_item, index) => ({
+      id: `CVE-H${String(index)}`,
+      packageName: "pkg",
+      version: "1.0.0",
+      severity: "high" as const,
+      title: `huge ${String(index)}`,
+      description: "x".repeat(20_000),
+      fixHint: "Upgrade pkg to 1.0.1",
+    })),
+    cveCount: 3,
+  };
+  let hugeBody = "";
+  await challengeFindings([huge], async (_url, init) => {
+    hugeBody = String(init?.body ?? "");
+    return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
+  }, { apiKey: KEY, provider: "openai" });
+  assert.match(hugeBody, /\d+ of 3 advisories included/);
+  assert.equal(hugeBody.includes("2 of 3") || hugeBody.includes("1 of 3"), true);
+});
+
 test("a scan with zero findings skips the challenge pass and does not call the model", async () => {
   let called = false;
   const outcome = await challengeFindings([], async () => {

@@ -109,6 +109,7 @@ export type ChallengeInput = {
   severity: Severity;
   rules: string[];
   snippet: string;
+  advisories?: string;
 };
 
 const VISITOR_KEY_PATTERN = /^[A-Za-z0-9._+/=-]+$/;
@@ -383,7 +384,8 @@ function findingBlock(input: ChallengeInput, token: string): Record<string, stri
         `lines: ${String(input.startLine)}-${String(input.endLine)}`,
         `severity: ${input.severity}`,
         `rules: ${input.rules.join(", ")}`,
-      ].join("\n"),
+        input.advisories ?? "",
+      ].filter((line) => line.length > 0).join("\n"),
       token,
     ),
     code: fenceUntrusted(`code:${input.path}:${String(input.startLine)}`, input.snippet, token),
@@ -680,6 +682,7 @@ export async function challengeFindings(
     severity: finding.severity,
     rules: finding.rules,
     snippet: options.repoDir ? contextForFinding(options.repoDir, finding) : finding.snippet,
+    advisories: advisoryBlock(finding),
   }));
   const request = provider === "gemini"
     ? {
@@ -716,7 +719,7 @@ export async function challengeFindings(
       return finding;
     }
     const verdict = verdicts.get(finding.id);
-    return verdict ? { ...finding, challenge: sealVerdict(verdict, secret) } : finding;
+    return verdict ? { ...finding, challenge: sealVerdict(boundGroupVerdict(finding, verdict), secret) } : finding;
   });
   return {
     findings: next,
@@ -753,6 +756,7 @@ async function challengeFindingsWithCli(
     severity: finding.severity,
     rules: finding.rules,
     snippet: options.repoDir ? contextForFinding(options.repoDir, finding) : finding.snippet,
+    advisories: advisoryBlock(finding),
   }));
   const prompt = [
     challengeSystemPrompt(token),
@@ -774,7 +778,7 @@ async function challengeFindingsWithCli(
       return finding;
     }
     const verdict = verdicts.get(finding.id);
-    return verdict ? { ...finding, challenge: verdict } : finding;
+    return verdict ? { ...finding, challenge: boundGroupVerdict(finding, verdict) } : finding;
   });
   return {
     findings: next,
@@ -820,6 +824,7 @@ export async function generateCandidatePatches(
     severity: finding.severity,
     rules: finding.rules,
     snippet: options.repoDir ? contextForFinding(options.repoDir, finding) : finding.snippet,
+    advisories: advisoryBlock(finding),
   }));
   const request = target === "claude-opus-5-5"
     ? {
@@ -920,6 +925,34 @@ export function challengePassFrom(
     ...(use.reviewed === undefined ? {} : { reviewed: use.reviewed }),
     ...(use.total === undefined ? {} : { total: use.total }),
   };
+}
+
+const MAX_ADVISORY_CHARS = 40_000;
+
+function advisoryBlock(finding: Finding): string | undefined {
+  const entries = [...(finding.groupedCves ?? [])].sort((left, right) => SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity]);
+  if (entries.length === 0) {
+    return undefined;
+  }
+  const lines: string[] = [];
+  let used = 0;
+  for (const entry of entries) {
+    const line = `${entry.id} ${entry.packageName} ${entry.version} ${entry.severity} ${entry.title} ${entry.description} ${entry.fixHint}`;
+    if (used + line.length > MAX_ADVISORY_CHARS) {
+      break;
+    }
+    lines.push(line);
+    used += line.length + 1;
+  }
+  const header = `${String(lines.length)} of ${String(finding.cveCount ?? entries.length)} advisories included`;
+  return [header, ...lines].join("\n");
+}
+
+function boundGroupVerdict(finding: Finding, verdict: ChallengeVerdict): ChallengeVerdict {
+  if ((finding.groupedCves?.length ?? 0) > 1 && verdict.verdict === "likely_false_positive") {
+    return { ...verdict, verdict: "uncertain", rationale: "one verdict cannot clear a group" };
+  }
+  return verdict;
 }
 
 function challengeOutcome(
