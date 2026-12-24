@@ -703,4 +703,31 @@ test.describe("mobile", () => {
     await page.locator("#byok summary").click();
     await expect(page.locator("#grok-cli-status")).toHaveText("Local Grok CLI subscription auth is active (signed in).");
   });
+
+  test("a partial challenge pass shows one banner and no ok status", async ({ page }) => {
+    const reportHtml = await (await page.request.get("/report/.sample--planted-agent")).text();
+    await page.route("**/report/octocat--hello-world", async (route) => {
+      await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: reportHtml });
+    });
+    await page.route("**/api/reports/octocat--hello-world", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...SESSION_REPORT,
+          challenge: {
+            provider: "openai",
+            model: "gpt-6.2-sol",
+            outcome: "partial",
+            reviewed: 1,
+            total: 3,
+            detail: "The AI challenge pass reviewed 1 of 3 findings. The rest were not verified or cleared.",
+          },
+        }),
+      });
+    });
+    await page.goto("/report/octocat--hello-world");
+    await expect(page.locator(".challenge-banner")).toHaveCount(1);
+    await expect(page.locator("body")).not.toContainText("(ok)");
+  });
 });

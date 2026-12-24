@@ -139,8 +139,10 @@ export type Finding = {
 export type ChallengePass = {
   provider: "openai" | "gemini" | "xai";
   model: string;
-  outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" | "skipped";
+  outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" | "partial" | "skipped";
   detail: string;
+  reviewed?: number;
+  total?: number;
 };
 
 export type AiConfigStatus = {

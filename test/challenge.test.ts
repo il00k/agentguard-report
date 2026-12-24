@@ -4,6 +4,7 @@ import {
   CHALLENGE_MODELS,
   anthropicFixBody,
   challengeFindings,
+  challengeNote,
   challengeSystemPrompt,
   fenceToken,
   fenceUntrusted,
@@ -357,4 +358,66 @@ test("fix prompts and candidate patches carry the re-scan review rule", async ()
   assert.equal(patched.findings[0]?.candidatePatch?.model, "claude-opus-5-5");
   assert.equal(patched.findings.length, 1);
   assert.equal(CHALLENGE_MODELS.openai, "gpt-6.2-sol");
+});
+
+function oneVerdict(id: string): string {
+  return JSON.stringify({
+    verdicts: [{
+      id,
+      verdict: "confirmed",
+      confidence: "high",
+      evidence: [{ path: "src/handler.py", line: 4, quote: "eval(user_code)" }],
+      rationale: "Reachable.",
+      model: "gpt-6.2-sol",
+    }],
+  });
+}
+
+test("a partial challenge reply is partial and leaves unreviewed findings unmarked", async () => {
+  const findings = [finding("one"), finding("two"), finding("three")];
+  const fetchFor = (provider: "openai" | "gemini" | "xai"): typeof fetch => async (url) => {
+    const content = oneVerdict("one");
+    if (String(url).includes("generativelanguage") || provider === "gemini") {
+      return Response.json({ candidates: [{ content: { parts: [{ text: content }] } }] });
+    }
+    return Response.json({ choices: [{ message: { content } }] });
+  };
+  for (const provider of ["openai", "gemini", "xai"] as const) {
+    const outcome = await challengeFindings(findings, fetchFor(provider), { apiKey: KEY, provider });
+    assert.equal(outcome.use.mode, "byok");
+    if (outcome.use.mode === "byok") {
+      assert.equal(outcome.use.outcome, "partial");
+      assert.equal(outcome.use.reviewed, 1);
+      assert.equal(outcome.use.total, 3);
+    }
+    assert.match(challengeNote(outcome.use) ?? "", /reviewed 1 of 3 findings/);
+    assert.equal(outcome.findings.filter((item) => item.challenge === undefined).length, 2);
+  }
+  const cli = await challengeFindings(findings, async () => {
+    throw new Error("paid API should not be called");
+  }, {
+    provider: "xai",
+    env: { AGENTGUARD_SELF_HOSTED: "1", AGENTGUARD_GROK_CLI: "1" },
+    grokCli: {
+      status: () => ({ enabled: true, available: true, authenticated: true }),
+      complete: async () => ({ ok: true, text: oneVerdict("one") }),
+    },
+  });
+  assert.equal(cli.use.mode, "cli");
+  if (cli.use.mode === "cli") {
+    assert.equal(cli.use.outcome, "partial");
+  }
+  assert.match(challengeNote(cli.use) ?? "", /reviewed 1 of 3 findings/);
+  assert.equal(cli.findings.filter((item) => item.challenge === undefined).length, 2);
+});
+
+test("a scan with zero findings skips the challenge pass and does not call the model", async () => {
+  let called = false;
+  const outcome = await challengeFindings([], async () => {
+    called = true;
+    return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
+  }, { apiKey: KEY, provider: "openai" });
+  assert.equal(called, false);
+  assert.deepEqual(outcome.use, { mode: "skipped", reason: "no-findings" });
+  assert.match(challengeNote(outcome.use) ?? "", /not an all-clear/);
 });

@@ -320,12 +320,23 @@ function parseChallengePass(value: unknown): ChallengePass | undefined {
     provider === undefined ||
     !isChallengeProvider(provider) ||
     model === undefined ||
-    (outcome !== "ok" && outcome !== "rejected" && outcome !== "rate-limited" && outcome !== "unavailable" && outcome !== "capped" && outcome !== "skipped")
+    (outcome !== "ok" && outcome !== "rejected" && outcome !== "rate-limited" && outcome !== "unavailable" && outcome !== "capped" && outcome !== "partial" && outcome !== "skipped")
   ) {
     return undefined;
   }
-  const detail = readString(value, "detail") ?? `${model} (${outcome})`;
-  return { provider, model, outcome, detail };
+  const detail = readString(value, "detail") ?? (outcome === "ok"
+    ? `${model} (${outcome})`
+    : `${model} (${outcome}). Findings were not verified or cleared.`);
+  const reviewed = typeof value.reviewed === "number" ? value.reviewed : undefined;
+  const total = typeof value.total === "number" ? value.total : undefined;
+  return {
+    provider,
+    model,
+    outcome,
+    detail,
+    ...(reviewed === undefined ? {} : { reviewed }),
+    ...(total === undefined ? {} : { total }),
+  };
 }
 
 function parseAiConfig(value: unknown): AiConfigStatus | undefined {

@@ -8,9 +8,11 @@ import { createGrokCli, jsonFromGrokCliText, type GrokCliClient } from "./grok-c
 import {
   challengeCappedNote,
   challengeLimitedNote,
+  challengePartialNote,
   challengeRejectedNote,
   challengeSkippedNote,
   challengeUnavailableNote,
+  challengeUnreviewedCapNote,
   isChallengeConfidence,
   isChallengeProvider,
   isChallengeVerdictKind,
@@ -29,9 +31,11 @@ export {
   PATCH_REVIEW_NOTE,
   challengeCappedNote,
   challengeLimitedNote,
+  challengePartialNote,
   challengeRejectedNote,
   challengeSkippedNote,
   challengeUnavailableNote,
+  challengeUnreviewedCapNote,
   isChallengeConfidence,
   isChallengeProvider,
   isChallengeVerdictKind,
@@ -82,12 +86,14 @@ export type CandidatePatch = {
   model: string;
 };
 
-export type ChallengeSkipReason = "missing-key" | "disabled";
+export type ChallengeSkipReason = "missing-key" | "disabled" | "no-findings";
+
+export type ChallengeOutcome = "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" | "partial";
 
 export type ChallengeUse =
   | { mode: "skipped"; reason: ChallengeSkipReason }
-  | { mode: "cli"; provider: "xai"; model: string; outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" }
-  | { mode: "byok"; provider: ChallengeProvider; model: string; outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" };
+  | { mode: "cli"; provider: "xai"; model: string; outcome: ChallengeOutcome; reviewed?: number; total?: number }
+  | { mode: "byok"; provider: ChallengeProvider; model: string; outcome: ChallengeOutcome; reviewed?: number; total?: number };
 
 export type FixUse =
   | { mode: "skipped" }
@@ -629,6 +635,9 @@ export async function challengeFindings(
   const provider = options.provider ?? "openai";
   const requestedModel = options.model && options.model.trim().length > 0 ? options.model.trim() : CHALLENGE_MODELS[provider];
   const model = provider === "xai" ? resolveGrokModel(requestedModel) : requestedModel;
+  if (findings.length === 0) {
+    return { findings, use: { mode: "skipped", reason: "no-findings" } };
+  }
   const secret = options.apiKey?.trim();
   const env = options.env ?? process.env;
   const cliAllowed = !secret
@@ -656,7 +665,7 @@ export async function challengeFindings(
   if (selected.length === 0 || maxCalls < 1) {
     return {
       findings,
-      use: { mode: "byok", provider, model, outcome: selected.length === 0 ? "ok" : "capped" },
+      use: { mode: "byok", provider, model, outcome: "capped", reviewed: 0, total: findings.length },
     };
   }
   const token = fenceToken();
@@ -697,13 +706,7 @@ export async function challengeFindings(
     ? verdictsFromModel(scrubText(content, secret), inputs.map((input) => input.id), model)
     : new Map<string, ChallengeVerdict>();
   const selectedIds = new Set(selected.map((finding) => finding.id));
-  const outcome = !posted.ok
-    ? posted.failure
-    : verdicts.size === 0
-      ? "unavailable"
-      : findings.length > selected.length
-        ? "capped"
-        : "ok";
+  const outcome = challengeOutcome(posted.ok, verdicts.size, selected.length, findings.length, posted.ok ? undefined : posted.failure);
   if (outcome === "rejected" || outcome === "rate-limited" || outcome === "unavailable") {
     return { findings, use: { mode: "byok", provider, model, outcome } };
   }
@@ -714,7 +717,12 @@ export async function challengeFindings(
     const verdict = verdicts.get(finding.id);
     return verdict ? { ...finding, challenge: sealVerdict(verdict, secret) } : finding;
   });
-  return { findings: next, use: { mode: "byok", provider, model, outcome } };
+  return {
+    findings: next,
+    use: outcome === "partial" || outcome === "capped"
+      ? { mode: "byok", provider, model, outcome, reviewed: verdicts.size, total: findings.length }
+      : { mode: "byok", provider, model, outcome },
+  };
 }
 
 async function challengeFindingsWithCli(
@@ -730,7 +738,7 @@ async function challengeFindingsWithCli(
   if (selected.length === 0 || maxCalls < 1) {
     return {
       findings,
-      use: { mode: "cli", provider: "xai", model, outcome: selected.length === 0 ? "ok" : "capped" },
+      use: { mode: "cli", provider: "xai", model, outcome: "capped", reviewed: 0, total: findings.length },
     };
   }
   const token = fenceToken();
@@ -756,11 +764,7 @@ async function challengeFindingsWithCli(
     ? verdictsFromModel(completed.text, inputs.map((input) => input.id), model, true)
     : new Map<string, ChallengeVerdict>();
   const selectedIds = new Set(selected.map((finding) => finding.id));
-  const outcome = !completed.ok || verdicts.size === 0
-    ? "unavailable"
-    : findings.length > selected.length
-      ? "capped"
-      : "ok";
+  const outcome = challengeOutcome(completed.ok, verdicts.size, selected.length, findings.length, completed.ok ? undefined : "unavailable");
   if (outcome === "unavailable") {
     return { findings, use: { mode: "cli", provider: "xai", model, outcome } };
   }
@@ -771,7 +775,12 @@ async function challengeFindingsWithCli(
     const verdict = verdicts.get(finding.id);
     return verdict ? { ...finding, challenge: verdict } : finding;
   });
-  return { findings: next, use: { mode: "cli", provider: "xai", model, outcome } };
+  return {
+    findings: next,
+    use: outcome === "partial" || outcome === "capped"
+      ? { mode: "cli", provider: "xai", model, outcome, reviewed: verdicts.size, total: findings.length }
+      : { mode: "cli", provider: "xai", model, outcome },
+  };
 }
 
 export type FixOptions = {
@@ -873,8 +882,11 @@ export function challengeNote(use: ChallengeUse | undefined): string | undefined
   if (use.outcome === "rate-limited") {
     return challengeLimitedNote();
   }
+  if (use.outcome === "partial") {
+    return challengePartialNote(use.reviewed ?? 0, use.total ?? 0);
+  }
   if (use.outcome === "capped") {
-    return challengeCappedNote();
+    return (use.reviewed ?? 0) === 0 ? challengeUnreviewedCapNote() : challengeCappedNote();
   }
   return challengeUnavailableNote();
 }
@@ -886,8 +898,10 @@ export function challengePassFrom(
 ): {
   provider: "openai" | "gemini" | "xai";
   model: string;
-  outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" | "skipped";
+  outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" | "partial" | "skipped";
   detail: string;
+  reviewed?: number;
+  total?: number;
 } {
   if (use.mode === "skipped") {
     return {
@@ -902,5 +916,30 @@ export function challengePassFrom(
     model: use.model,
     outcome: use.outcome,
     detail: challengeNote(use) ?? `Challenge pass: ${use.model} (${use.outcome}). Original scanner findings stay visible and were not cleared.`,
+    ...(use.reviewed === undefined ? {} : { reviewed: use.reviewed }),
+    ...(use.total === undefined ? {} : { total: use.total }),
   };
 }
+
+function challengeOutcome(
+  callOk: boolean,
+  verdictCount: number,
+  selectedCount: number,
+  findingCount: number,
+  failure: ChallengeOutcome | undefined,
+): ChallengeOutcome {
+  if (!callOk) {
+    return failure ?? "unavailable";
+  }
+  if (verdictCount === 0) {
+    return "unavailable";
+  }
+  if (verdictCount < selectedCount) {
+    return "partial";
+  }
+  if (findingCount > selectedCount) {
+    return "capped";
+  }
+  return "ok";
+}
+
