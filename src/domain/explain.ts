@@ -97,6 +97,10 @@ export function explanationsFromModel(text: string, inputs: ExplainInput[], tole
   return byId;
 }
 
+function alreadyRedactedSnippet(snippet: string): boolean {
+  return snippet.split("\n").every((line) => line.length === 0 || /^\s*\d+\s\s/.test(line));
+}
+
 function modelBody(inputs: ExplainInput[], model: string): string {
   const findings = inputs.map((input) => ({
     id: input.id,
@@ -107,7 +111,7 @@ function modelBody(inputs: ExplainInput[], model: string): string {
     title: input.title,
     message: redactText(input.message).slice(0, 500),
     owasp: input.owasp,
-    snippet: redactText(input.snippet).slice(0, 400),
+    snippet: alreadyRedactedSnippet(input.snippet) ? input.snippet.slice(0, 400) : redactText(input.snippet).slice(0, 400),
     fixHint: input.fixHint.slice(0, 300),
   }));
   return JSON.stringify({
@@ -233,7 +237,7 @@ function explainCliPrompt(inputs: ExplainInput[]): string {
     title: input.title,
     message: redactText(input.message).slice(0, 500),
     owasp: input.owasp,
-    snippet: redactText(input.snippet).slice(0, 400),
+    snippet: alreadyRedactedSnippet(input.snippet) ? input.snippet.slice(0, 400) : redactText(input.snippet).slice(0, 400),
     fixHint: input.fixHint.slice(0, 300),
   }));
   return [

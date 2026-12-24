@@ -8,6 +8,7 @@ import { isSecretPath } from "../src/boundary/redact.ts";
 import { parsePublicGitHubRepo } from "../src/boundary/github-url.ts";
 import { readChallengeEvidence } from "../src/boundary/challenge-evidence.ts";
 import { readSnippet } from "../src/boundary/snippet.ts";
+import { explainFindings } from "../src/domain/explain.ts";
 import { reportIdFor, type Report } from "../src/domain/model.ts";
 import { scoreRisk } from "../src/domain/risk.ts";
 import { createApp } from "../src/http/server.ts";
@@ -37,7 +38,7 @@ test("secret-file snippets include dotenv variants", () => {
   assert.equal(isSecretPath("src/environment.ts"), false);
 });
 
-test("a snippet keeps bare SQL concatenation when the opening quote is outside the window", () => {
+test("a snippet keeps bare SQL concatenation when the opening quote is outside the window", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-sql-"));
   fs.writeFileSync(path.join(dir, "app.js"), [
     `query = "SELECT * FROM users`,
@@ -58,6 +59,24 @@ test("a snippet keeps bare SQL concatenation when the opening quote is outside t
   });
   assert.match(evidence, /WHERE password = "\+req\.body\["password"\]\+" AND x=1"/);
   assert.doesNotMatch(evidence, /\[redacted\]/);
+  let sent = "";
+  await explainFindings([{
+    id: "sql",
+    title: "sql",
+    message: "concat",
+    path: "app.js",
+    startLine: 4,
+    severity: "high",
+    rules: ["agentguard.sql"],
+    owasp: { top10: ["A03:2021 Injection"], llm: [], mcp: [] },
+    fixHint: "Use a parameter.",
+    snippet,
+  }], { XAI_API_KEY: "server-key-not-used-0001" }, async (_url, init) => {
+    sent = String(init?.body);
+    return Response.json({ choices: [{ message: { content: "{\"findings\":[]}" } }] });
+  });
+  assert.match(sent, /req\.body/);
+  assert.equal(sent.includes("[redacted]"), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

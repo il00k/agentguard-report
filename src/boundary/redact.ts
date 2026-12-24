@@ -17,6 +17,8 @@ const COLON_CODE = /^(?:process\.env(?:\.[A-Za-z_][\w]*|\[)|import\.meta\.env(?:
 type QuoteScan = {
   closesDouble: Uint8Array;
   closesSingle: Uint8Array;
+  continuedDouble: Uint8Array;
+  continuedSingle: Uint8Array;
   fstring: Uint8Array;
 };
 
@@ -42,8 +44,12 @@ function isStringPrefix(source: string, quoteAt: number): boolean {
 function scanQuotes(source: string): QuoteScan {
   const closesDouble = new Uint8Array(source.length);
   const closesSingle = new Uint8Array(source.length);
+  const continuedDouble = new Uint8Array(source.length);
+  const continuedSingle = new Uint8Array(source.length);
   const fstring = new Uint8Array(source.length);
   let mode: "code" | "double" | "single" | "tripleDouble" | "tripleSingle" | "tick" = "code";
+  let carry: "double" | "single" | null = null;
+  let continued = false;
   let inComment = false;
   let escape = false;
   let lineHasF = 0;
@@ -52,8 +58,19 @@ function scanQuotes(source: string): QuoteScan {
     if (code === 10) {
       inComment = false;
       lineHasF = 0;
+      if (!escape && (mode === "double" || mode === "single")) {
+        carry = mode;
+        mode = "code";
+      } else if (!escape) {
+        carry = null;
+      }
       escape = false;
       continue;
+    }
+    if (carry && mode === "code") {
+      mode = carry;
+      carry = null;
+      continued = true;
     }
     fstring[index] = lineHasF;
     if (inComment) {
@@ -92,9 +109,17 @@ function scanQuotes(source: string): QuoteScan {
       }
       if (mode === "double" && code === 34) {
         closesDouble[index] = 1;
+        if (continued) {
+          continuedDouble[index] = 1;
+        }
+        continued = false;
         mode = "code";
       } else if (mode === "single" && code === 39) {
         closesSingle[index] = 1;
+        if (continued) {
+          continuedSingle[index] = 1;
+        }
+        continued = false;
         mode = "code";
       }
       continue;
@@ -128,7 +153,7 @@ function scanQuotes(source: string): QuoteScan {
       }
     }
   }
-  return { closesDouble, closesSingle, fstring };
+  return { closesDouble, closesSingle, continuedDouble, continuedSingle, fstring };
 }
 
 function readIdent(value: string, index: number): number {
@@ -258,7 +283,8 @@ function redactQuoted(value: string, scan: QuoteScan, base: number): string {
     const quoteAt = base + offset + prefix.length;
     const closes = quote === "\"" ? scan.closesDouble[quoteAt] : scan.closesSingle[quoteAt];
     if (closes === 1) {
-      if (/^[A-Za-z0-9_]{8,}$/.test(inner)) {
+      const continuedClose = quote === "\"" ? scan.continuedDouble[quoteAt] : scan.continuedSingle[quoteAt];
+      if (continuedClose === 1 && inner !== "[redacted]" && !/[\s[\]()'"`]/.test(inner) && !quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
         return `${prefix}${quote}[redacted]${quote}`;
       }
       return full;

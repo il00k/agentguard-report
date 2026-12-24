@@ -227,12 +227,17 @@ test("redaction handles triple quotes, prefixes, and continued lines", () => {
     `x = b'ok!'\npassword = 'supersecret'`,
     `x = r'raw!'\npassword = 'supersecret'`,
     `note = "unterminated\npassword = "supersecret"`,
+    `note = "unterminated\npassword = "s3cr3t!value"`,
+    `note = "unterminated\npassword = "correct.horse"`,
   ];
   for (const sample of hidden) {
     const once = redactText(sample);
     assert.equal(once.includes("supersecret"), false, sample);
+    assert.equal(once.includes("s3cr3t!value"), false, sample);
+    assert.equal(once.includes("correct.horse"), false, sample);
     assert.match(once, /\[redacted\]/);
   }
+  assert.equal(redactText(`note = "unterminated\npassword = "p@ss!word-123"`).includes("p@ss!word-123"), false);
   const aws = `note = "hello world"; key = AKIAIOSFODNN7EXAMPLE; password = "supersecret"`;
   assert.equal(redactPreservingLines(aws).includes("supersecret"), false);
   assert.equal(redactText(`password = "+user.name"`).includes("+user.name"), false);
