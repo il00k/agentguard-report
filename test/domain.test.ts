@@ -284,6 +284,16 @@ test("redaction handles triple quotes, prefixes, and continued lines", () => {
   const plusSecretLater = `note = "unterminated\npassword = "+secret+"; other = "ok"`;
   assert.equal(redactText(plusSecretLater).includes("+secret+"), false);
   assert.equal(redactPreservingLines(plusSecretLater).includes("+secret+"), false);
+  const sqlSemi = `query = "SELECT * FROM users\nWHERE password = "+password+";"`;
+  assert.equal(redactPreservingLines(sqlSemi), sqlSemi);
+  const sqlAssign = `query = "SELECT * FROM users\nWHERE password = "+password+"\nstatus = 1"`;
+  assert.equal(redactText(sqlAssign), sqlAssign);
+  const spacedSecret = `note = "unterminated\npassword = " + CorrectHorse + "\nother = "ok"`;
+  assert.equal(redactText(spacedSecret).includes("CorrectHorse"), false);
+  assert.equal(redactPreservingLines(spacedSecret).includes("CorrectHorse"), false);
+  const compactReturn = `note = "unterminated\npassword = "+secret+"\nreturn "ok"`;
+  assert.equal(redactText(compactReturn).includes("+secret+"), false);
+  assert.equal(redactPreservingLines(compactReturn).includes("+secret+"), false);
 });
 
 test("redaction uses quote context instead of plus heuristics", () => {
