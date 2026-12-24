@@ -233,6 +233,11 @@ button:disabled { opacity: 0.55; cursor: progress; }
   color: #1e3a8a;
   font-weight: 700;
 }
+.cve-truncated {
+  margin: 0 0 8px;
+  color: #1e3a8a;
+  font-weight: 650;
+}
 .cve-group { margin: 10px 0; }
 .cve-entry {
   margin: 8px 0;

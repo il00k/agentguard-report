@@ -343,7 +343,7 @@ function pushVulns(findings: RawFinding[], value: unknown, repoPath: string): vo
     const installed = readString(item, "InstalledVersion") ?? "";
     const fixed = readString(item, "FixedVersion");
     const title = readString(item, "Title") ?? id;
-    const description = readString(item, "Description") ?? title;
+    const description = clip(readString(item, "Description") ?? title, 400);
     const severity = severityFrom(readString(item, "Severity"), TEXT_SEVERITY, "medium");
     const fixHint = fixed ? `Upgrade ${pkg} to ${fixed}.` : `Upgrade ${pkg} to a version that fixes ${id}.`;
     findings.push(

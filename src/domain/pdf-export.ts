@@ -529,14 +529,19 @@ function drawFinding(pen: Pen, finding: Finding, position: string): void {
   pen.doc.y += 8;
   section(pen, "Scanner finding", finding.message);
   if (finding.groupedCves && finding.groupedCves.length > 0) {
-    section(pen, "Grouped CVEs", `${String(finding.groupedCves.length)} advisories. Each entry keeps its own ID, package, version, severity, title, and description.`);
-    for (const cve of finding.groupedCves) {
+    section(pen, "Grouped CVEs", `${String(finding.cveCount ?? finding.groupedCves.length)} advisories. Each entry keeps its own ID, package, version, severity, title, and description.`);
+    const shown = finding.groupedCves.slice(0, 40);
+    for (const cve of shown) {
       write(
         pen,
         `${cve.id} · ${cve.packageName} ${cve.version} · ${cve.severity.toUpperCase()} · ${cve.title}. ${cve.description}`,
         TEXT.body,
         { after: 4 },
       );
+    }
+    const total = finding.cveCount ?? finding.groupedCves.length;
+    if (total > shown.length) {
+      write(pen, `Showing top ${String(shown.length)} by severity. ${String(total - shown.length)} more CVEs are counted on this card.`, TEXT.body, { after: 4 });
     }
   }
   if (finding.challenge) {

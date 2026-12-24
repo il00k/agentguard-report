@@ -13,6 +13,7 @@ const AI_FILE_NAMES = new Set([
 ]);
 
 const AI_DIR_NAMES = new Set([".claude", ".agents", ".cursor", ".codex", ".mcp"]);
+const SKIP_DIR_NAMES = new Set([".git", "node_modules", "vendor", "dist", "build", "coverage", ".venv", "venv"]);
 
 function isAiFile(name: string): boolean {
   if (AI_FILE_NAMES.has(name)) {
@@ -31,7 +32,7 @@ export function detectAiConfig(repoDir: string): AiConfigStatus {
       return;
     }
     for (const entry of entries) {
-      if (entry.name === ".git") {
+      if (SKIP_DIR_NAMES.has(entry.name)) {
         continue;
       }
       const nextRelative = relative.length === 0 ? entry.name : `${relative}/${entry.name}`;
@@ -61,6 +62,9 @@ export function detectAiConfig(repoDir: string): AiConfigStatus {
 
 export function pathLooksLikeAiConfig(filePath: string): boolean {
   const parts = filePath.split(/[\\/]/).filter((part) => part.length > 0);
+  if (parts.some((part) => SKIP_DIR_NAMES.has(part))) {
+    return false;
+  }
   if (parts.some((part) => AI_DIR_NAMES.has(part))) {
     return true;
   }

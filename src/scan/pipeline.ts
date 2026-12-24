@@ -4,6 +4,7 @@ import path from "node:path";
 import { BYOK_CAPS, ByokRunCanceled, type GrokUse, type KeyLease } from "../domain/byok.ts";
 import {
   CHALLENGE_CAPS,
+  CHALLENGE_MODELS,
   challengeFindings,
   challengePassFrom,
   challengeProviderFrom,
@@ -202,7 +203,12 @@ export async function scanDirectory(input: {
       findings,
       omittedFindings: normalized.omittedFindings,
     };
-    report.challenge = challengePassFrom(challenged.use, input.challengeModel ?? DEFAULT_GROK_MODEL);
+    const challengeProvider = input.challengeProvider ?? "xai";
+    report.challenge = challengePassFrom(
+      challenged.use,
+      input.challengeModel ?? (challengeProvider === "xai" ? DEFAULT_GROK_MODEL : CHALLENGE_MODELS[challengeProvider]),
+      challengeProvider,
+    );
     report.aiConfig = detectAiConfig(input.repoDir);
     if (remediationTarget) {
       report.remediationTarget = remediationTarget;

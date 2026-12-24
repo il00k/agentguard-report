@@ -879,7 +879,11 @@ export function challengeNote(use: ChallengeUse | undefined): string | undefined
   return challengeUnavailableNote();
 }
 
-export function challengePassFrom(use: ChallengeUse, fallbackModel: string): {
+export function challengePassFrom(
+  use: ChallengeUse,
+  fallbackModel: string,
+  fallbackProvider: ChallengeProvider = "xai",
+): {
   provider: "openai" | "gemini" | "xai";
   model: string;
   outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" | "skipped";
@@ -887,7 +891,7 @@ export function challengePassFrom(use: ChallengeUse, fallbackModel: string): {
 } {
   if (use.mode === "skipped") {
     return {
-      provider: "xai",
+      provider: fallbackProvider,
       model: fallbackModel,
       outcome: "skipped",
       detail: challengeSkippedNote(use.reason),

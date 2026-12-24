@@ -25,10 +25,12 @@ const HIGH_SIGNAL_RULES = new Set([
   "agentguard.instruction-override",
   "agentguard.dockerfile-pipe-shell",
   "agentguard.workflow-pipe-shell",
+  "agentguard.ruby-skip-csrf",
+  "agentguard.go-insecure-tls",
 ]);
 
 const HIGH_SIGNAL_PATTERN =
-  /inject|eval|exec|deserial|pickle|marshal|yaml\.load|md5|sha1|secret|ssrf|path.?trav|xss|html_safe|innerhtml|prototype|permit!|open.?redirect|command|shell=True|InsecureSkipVerify|cve-|ghsa-|sqli|sql/i;
+  /inject|eval|exec|deserial|pickle|marshal|yaml\.load|md5|sha1|secret|ssrf|path.?trav|xss|html_safe|innerhtml|prototype|permit!|open.?redirect|command|shell=True|InsecureSkipVerify|cve-|ghsa-|sqli|sql|auth|password|csrf|tls|session|login/i;
 
 const AUDIT_PATTERN =
   /jquery|unsafe-|unpinned|hardening|style|chmod|latest tag|debug.?log|audit hint|best practice/i;

@@ -35,6 +35,8 @@ const CRITICAL_RULES = new Set([
 ]);
 
 const MAX_FINDINGS = 400;
+export const MAX_GROUPED_CVES = 40;
+const MAX_CVE_DESCRIPTION = 400;
 
 type Draft = {
   id: string;
@@ -57,12 +59,20 @@ function isCveFinding(raw: RawFinding): boolean {
   return raw.engine === "trivy" && (raw.ruleId.startsWith("CVE-") || raw.ruleId.startsWith("GHSA-") || raw.cve !== undefined);
 }
 
+function clipCve(entry: GroupedCve): GroupedCve {
+  return {
+    ...entry,
+    title: clip(entry.title, 180),
+    description: clip(entry.description, MAX_CVE_DESCRIPTION),
+  };
+}
+
 function cveFrom(raw: RawFinding): GroupedCve {
   if (raw.cve) {
-    return raw.cve;
+    return clipCve(raw.cve);
   }
   const match = /^(\S+) (\S+) is flagged as (\S+)\. (.*)$/.exec(raw.message);
-  return {
+  return clipCve({
     id: raw.ruleId,
     packageName: match?.[1] ?? "dependency",
     version: match?.[2] ?? "",
@@ -70,7 +80,13 @@ function cveFrom(raw: RawFinding): GroupedCve {
     title: raw.title,
     description: match?.[4] ?? raw.message,
     fixHint: raw.fixHint,
-  };
+  });
+}
+
+function retainedCves(entries: GroupedCve[]): GroupedCve[] {
+  return [...entries]
+    .sort((left, right) => SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity] || (left.id < right.id ? -1 : 1))
+    .slice(0, MAX_GROUPED_CVES);
 }
 
 function dependencyRefFrom(raw: RawFinding): DependencyRef | undefined {
@@ -146,11 +162,14 @@ function groupedCveTitle(path: string, count: number): string {
   return `${String(count)} ${count === 1 ? "CVE" : "CVEs"} in ${path}`;
 }
 
-function groupedCveMessage(path: string, entries: GroupedCve[]): string {
+function groupedCveMessage(path: string, entries: GroupedCve[], total = entries.length): string {
   const packages = [...new Set(entries.map((entry) => entry.packageName))];
   const preview = packages.slice(0, 4).join(", ");
   const extra = packages.length > 4 ? `, and ${String(packages.length - 4)} more` : "";
-  return `${String(entries.length)} dependency ${entries.length === 1 ? "advisory" : "advisories"} in ${path} covering ${preview}${extra}. Expand the grouped row to read each CVE with its own package, version, severity, title, and description.`;
+  const truncated = total > entries.length
+    ? ` Showing top ${String(entries.length)} by severity.`
+    : "";
+  return `${String(total)} dependency ${total === 1 ? "advisory" : "advisories"} in ${path} covering ${preview}${extra}. Expand the grouped row to read each retained CVE with its own package, version, severity, title, and description.${truncated}`;
 }
 
 export type PendingFinding = Omit<Finding, "explanation"> & { fixHint: string };
@@ -195,7 +214,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
       if (!existing) {
         const draft = draftFrom(raw, key, owasp, severity);
         rememberCve(draft.groupedCves, entry);
-        draft.title = groupedCveTitle(path, 1);
+        draft.title = groupedCveTitle(path, draft.groupedCves.length);
         draft.message = groupedCveMessage(path, draft.groupedCves);
         groups.set(key, draft);
         continue;
@@ -258,13 +277,14 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
   const kept = drafts.slice(0, MAX_FINDINGS);
   const findings = kept.map((draft) => {
     const engines = ENGINE_IDS.filter((id) => draft.engines.includes(id));
-    const grouped = draft.groupedCves;
+    const totalCves = draft.groupedCves.length;
+    const grouped = retainedCves(draft.groupedCves);
     return {
       id: draft.id,
       engines: engines.length > 0 ? engines : draft.engines,
       rules: draft.rules,
-      title: draft.title,
-      message: draft.message,
+      title: totalCves > 0 ? groupedCveTitle(draft.path, totalCves) : draft.title,
+      message: totalCves > 0 ? groupedCveMessage(draft.path, grouped, totalCves) : draft.message,
       severity: draft.severity,
       path: draft.path,
       startLine: draft.startLine,
@@ -274,7 +294,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
       signal: draft.signal,
       fixHint: draft.fixHint,
       ...(draft.dependencyRefs.length > 0 ? { dependencyRefs: draft.dependencyRefs } : {}),
-      ...(grouped.length > 0 ? { groupedCves: grouped, cveCount: grouped.length } : {}),
+      ...(totalCves > 0 ? { groupedCves: grouped, cveCount: totalCves } : {}),
     };
   });
   return { findings, omittedFindings };

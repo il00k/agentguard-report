@@ -11,9 +11,7 @@ rules:
       confidence: HIGH
       cwe: "CWE-89"
       fix: "Pass bound parameters, for example where(\"name = ?\", name) or where(name: name)."
-    pattern-either:
-      - pattern: $RECV.where("...#{...}...")
-      - pattern: $RECV.where('...#{...}...')
+    pattern: $RECV.where("...#{...}...")
 
   - id: agentguard.ruby-find-by-sql
     languages: [ruby]
@@ -71,8 +69,9 @@ rules:
       fix: "Avoid exec on request data. If a subprocess is required, pass a fixed executable and argument array."
     pattern-either:
       - pattern: exec("...#{...}...")
-      - pattern: exec($CMD)
-      - pattern: Kernel.exec(...)
+      - pattern: exec($CMD + $X)
+      - pattern: Kernel.exec("...#{...}...")
+      - pattern: Kernel.exec($CMD + $X)
 
   - id: agentguard.ruby-backticks
     languages: [ruby]

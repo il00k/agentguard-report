@@ -617,9 +617,6 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
   if (byokNote) {
     root.append(el("p", "status", byokNote));
   }
-  if (challengeNote) {
-    root.append(el("p", "challenge-banner", challengeNote));
-  }
   const label = repoLabel(report.source);
   const review = loadReview(report.id, report.scannedAt);
   const reviewFilter = { value: "open" as "open" | "dismissed" | "all" };
@@ -635,10 +632,12 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
   intro.append(reviewSummary);
   intro.append(el("p", "patch-note", PATCH_REVIEW_NOTE));
   if (report.challenge && report.challenge.outcome !== "ok") {
-    intro.append(el("p", "challenge-banner", report.challenge.detail ?? `The AI challenge pass did not verify findings (${report.challenge.outcome}). Findings were not verified or cleared.`));
+    intro.append(el("p", "challenge-banner", report.challenge.detail ?? challengeNote ?? `The AI challenge pass did not verify findings (${report.challenge.outcome}). Findings were not verified or cleared.`));
   } else if (report.challenge) {
     intro.append(el("p", "status", `Challenge pass: ${report.challenge.model} (${report.challenge.outcome}). Original scanner findings stay visible.`));
-  } else if (!challengeNote) {
+  } else if (challengeNote) {
+    intro.append(el("p", "challenge-banner", challengeNote));
+  } else {
     intro.append(el("p", "challenge-banner", "The AI challenge pass did not run because no challenge key was provided. Findings were not verified or cleared."));
   }
   if (report.aiConfig?.statusLine) {
@@ -907,11 +906,15 @@ function findingCard(
   if ((finding.cveCount ?? 0) > 0) {
     card.append(el("p", "cve-count", `${String(finding.cveCount)} ${finding.cveCount === 1 ? "CVE" : "CVEs"} in this grouped row`));
   }
+  if ((finding.cveCount ?? 0) > (finding.groupedCves?.length ?? 0)) {
+    card.append(el("p", "cve-truncated", `Showing top ${String(finding.groupedCves?.length ?? 0)} by severity.`));
+  }
   card.append(el("p", "scanner-finding", finding.message));
   if (finding.groupedCves && finding.groupedCves.length > 0) {
     const nested = el("details", "cve-group");
     nested.open = finding.groupedCves.length <= 8;
-    nested.append(el("summary", undefined, `Show ${String(finding.groupedCves.length)} grouped ${finding.groupedCves.length === 1 ? "CVE" : "CVEs"}`));
+    const total = finding.cveCount ?? finding.groupedCves.length;
+    nested.append(el("summary", undefined, `Show ${String(finding.groupedCves.length)} of ${String(total)} grouped ${total === 1 ? "CVE" : "CVEs"}`));
     for (const cve of finding.groupedCves) {
       const row = el("article", "cve-entry");
       row.append(el("p", "cve-id", `${cve.id} · ${cve.severity}`));

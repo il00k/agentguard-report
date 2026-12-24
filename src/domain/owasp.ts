@@ -192,16 +192,31 @@ export function findingInvolvesAi(raw: RawFinding): boolean {
   return /prompt[- ]injection|mcp server|llm output|system prompt|agentguard\.(js-llm|js-prompt|instruction)/i.test(haystack);
 }
 
+function aiFallbackTags(raw: RawFinding): OwaspTags {
+  const haystack = `${raw.ruleId}\n${raw.title}\n${raw.message}`;
+  if (/secret|token|api key|private key|credential/i.test(haystack) || raw.ruleId.startsWith("secret:")) {
+    return tags(TOP10.A02, LLM.LLM02, MCP.MCP01);
+  }
+  if (/prompt[- ]injection|ignore previous|instruction/i.test(haystack)) {
+    return tags(TOP10.A04, LLM.LLM01, MCP.MCP06);
+  }
+  if (/\beval\b|\bexec\b|shell|injection|command/i.test(haystack)) {
+    return tags(TOP10.A03, LLM.LLM05, MCP.MCP05);
+  }
+  return tags(TOP10.A04, LLM.LLM06, MCP.MCP03);
+}
+
 export function tagFinding(raw: RawFinding): OwaspTags {
   const hintedTop = canonicalList(raw.hints.top10, TOP10, /^(A\d{2})/);
   const hintedLlm = canonicalList(raw.hints.llm, LLM, /^(LLM\d{2})/);
   const hintedMcp = canonicalList(raw.hints.mcp, MCP, /^(MCP\d{2})/);
   const base = lookup(raw) ?? keywordTags(raw) ?? ENGINE_DEFAULTS[raw.engine];
   const ai = findingInvolvesAi(raw);
+  const aiTags = aiFallbackTags(raw);
   return {
     top10: nonEmpty(hintedTop, base.top10),
-    llm: ai ? (hintedLlm.length > 0 ? hintedLlm : base.llm) : [],
-    mcp: ai ? (hintedMcp.length > 0 ? hintedMcp : base.mcp) : [],
+    llm: ai ? (hintedLlm.length > 0 ? hintedLlm : (base.llm.length > 0 ? base.llm : aiTags.llm)) : [],
+    mcp: ai ? (hintedMcp.length > 0 ? hintedMcp : (base.mcp.length > 0 ? base.mcp : aiTags.mcp)) : [],
   };
 }
 
