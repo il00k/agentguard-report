@@ -148,6 +148,32 @@ test("redaction keeps colon, template, and Go code values visible", () => {
   }
 });
 
+test("redaction keeps Flask interpolation and SQL concatenation visible", () => {
+  const kept = [
+    `f"SELECT * FROM users where password = '{request.form['password']}'"`,
+    `"SELECT * FROM users WHERE password = " + req.body.password + " AND x=1"`,
+  ];
+  for (const sample of kept) {
+    assert.equal(redactText(sample), sample, sample);
+  }
+  assert.equal(redactText(`password = "supersecret"`).includes("supersecret"), false);
+  assert.equal(redactText("password: supersecret").includes("supersecret"), false);
+});
+
+test("redaction stays linear on 1 MB punctuation and line-separator input", () => {
+  const samples = [
+    "token=" + ";".repeat(1_000_000 - 7) + "a",
+    "\r".repeat(1_000_000),
+    "\u2028".repeat(1_000_000),
+  ];
+  for (const sample of samples) {
+    const started = Date.now();
+    redactText(sample);
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 1000, `redactText took ${String(elapsed)} ms`);
+  }
+});
+
 test("ENV redaction stays linear on a 1 MB keyword line", () => {
   const line = "SECRET".repeat(Math.ceil(1_000_000 / 6)).slice(0, 1_000_000);
   const started = Date.now();
