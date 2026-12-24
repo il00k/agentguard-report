@@ -5,6 +5,7 @@ import { BYOK_CAPS, ByokRunCanceled, type GrokUse, type KeyLease } from "../doma
 import {
   CHALLENGE_CAPS,
   challengeFindings,
+  challengePassFrom,
   challengeProviderFrom,
   generateCandidatePatches,
   remediationTargetFrom,
@@ -15,7 +16,9 @@ import {
 } from "../domain/challenge.ts";
 import { explainFindings, type ExplainInput } from "../domain/explain.ts";
 import { ENGINE_IDS, reportIdFor, type EngineId, type EngineStatus, type Finding, type Report, type ReportSource } from "../domain/model.ts";
+import { DEFAULT_GROK_MODEL } from "../domain/models.ts";
 import { normalizeFindings } from "../domain/normalize.ts";
+import { detectAiConfig } from "./ai-surface.ts";
 import { scoreRisk } from "../domain/risk.ts";
 import { failed, type ScanContext } from "../scanners/plugin.ts";
 import { scannerPlugins } from "../scanners/registry.ts";
@@ -156,7 +159,9 @@ export async function scanDirectory(input: {
         snippet: finding.snippet,
         owasp: finding.owasp,
         explanation,
+        signal: finding.signal,
         ...(finding.dependencyRefs === undefined ? {} : { dependencyRefs: finding.dependencyRefs }),
+        ...(finding.groupedCves === undefined ? {} : { groupedCves: finding.groupedCves, cveCount: finding.cveCount }),
       };
     });
     const challengeSecret = input.challengeKey?.read();
@@ -197,13 +202,8 @@ export async function scanDirectory(input: {
       findings,
       omittedFindings: normalized.omittedFindings,
     };
-    if (challenged.use.mode === "byok" || challenged.use.mode === "cli") {
-      report.challenge = {
-        provider: challenged.use.provider,
-        model: challenged.use.model,
-        outcome: challenged.use.outcome,
-      };
-    }
+    report.challenge = challengePassFrom(challenged.use, input.challengeModel ?? DEFAULT_GROK_MODEL);
+    report.aiConfig = detectAiConfig(input.repoDir);
     if (remediationTarget) {
       report.remediationTarget = remediationTarget;
     }

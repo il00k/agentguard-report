@@ -34,6 +34,7 @@ export function reportToSarif(report: Report): unknown {
         },
         properties: {
           challenge: report.challenge,
+          aiConfig: report.aiConfig,
           remediationTarget: report.remediationTarget,
         },
         results: report.findings.map((finding) => ({
@@ -57,6 +58,9 @@ export function reportToSarif(report: Report): unknown {
             engines: finding.engines,
             severity: finding.severity,
             owasp: finding.owasp,
+            signal: finding.signal,
+            cveCount: finding.cveCount,
+            groupedCves: finding.groupedCves,
             explanationSource: finding.explanation.source,
             challenge: finding.challenge,
             candidatePatch: finding.candidatePatch,

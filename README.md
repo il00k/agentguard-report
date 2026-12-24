@@ -36,7 +36,7 @@ export PATH="${HOME}/.local/bin:${PATH}"
 
 `shellcheck` is installed by your OS packages. The script installs cfgaudit 1.24.0, zizmor 1.33.1, actionlint 1.7.12, Opengrep 2.1.0, and Trivy 0.77.0 after checking their SHA-256 digests.
 
-Set `XAI_API_KEY` to fill explanations from the xAI Grok API. The model defaults to `grok-4-fast` and can be changed with `XAI_MODEL`. With no key, the report uses a deterministic explanation that still names the file, the line, the OWASP categories, and a concrete fix.
+Set `XAI_API_KEY` to fill explanations from the xAI Grok API. The model defaults to `grok-4.7` and can be changed with `XAI_MODEL`. A retired slug such as `grok-4-fast` is remapped to that default. With no key, the report uses a deterministic explanation that still names the file, the line, the OWASP categories that apply, and a concrete fix.
 
 ## Bring your own xAI key
 
@@ -58,7 +58,9 @@ Use a throwaway key: create a dedicated xAI key for the scan, give it a short ex
 
 ## Challenge pass and remediation roles
 
-After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against evidence from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. On the hosted service, the visitor's Grok Build / xAI key also runs the challenge pass, with Grok / xAI as the provider and `grok-4-fast` as the default model (`XAI_MODEL` changes it). The hosted form does not ask for a separate challenge key. On self-hosted Docker (`AGENTGUARD_SELF_HOSTED=1`), the default challenge model is GPT-6.2 Sol (`gpt-6.2-sol`) over the OpenAI-compatible API, and Gemini 4 (`gemini-4-neon`) or Grok / xAI can be chosen instead. Local Docker with Grok CLI auth can run the same advisory pass with no challenge key.
+After the six engines run and findings are normalized, an optional challenge pass can re-read each finding against evidence from the scanned repository. It looks for unreachable code, dummy or test secrets, unreachable workflow triggers, and other benign patterns. On the hosted service, the visitor's Grok Build / xAI key also runs the challenge pass, with Grok / xAI as the provider and `grok-4.7` as the default Auto model (`XAI_MODEL` changes it). The hosted form does not ask for a separate challenge key. On self-hosted Docker (`AGENTGUARD_SELF_HOSTED=1`), the default challenge model is GPT-6.2 Sol (`gpt-6.2-sol`) over the OpenAI-compatible API, and Gemini 4 (`gemini-4-neon`) or Grok / xAI can be chosen instead. Local Docker with Grok CLI auth can run the same advisory pass with no challenge key.
+
+When the challenge pass does not run, or it is rejected, rate-limited, or unfinished, the report shows one banner at the top that says the findings were not verified or cleared. Individual finding cards do not repeat an "Uncertain / unavailable" error. A skipped, failed, or timed-out scanner still appears as incomplete coverage.
 
 The evidence depends on the file:
 
@@ -166,7 +168,11 @@ cfgaudit is the unmodified release binary. The scan passes `--config /dev/null -
 
 Trivy uses `TRIVY_CACHE_DIR`. The server refreshes that vulnerability database on startup when it is missing or older than a day, and each scan passes `--skip-db-update`. If the database is missing, Trivy still runs misconfiguration and secret checks and the engine detail says CVE checks were skipped.
 
-Findings that share a file, a starting line, and the same primary OWASP Top 10 and LLM categories become one card. The card keeps every engine and rule id. Every finding is tagged with OWASP Top 10 2021, OWASP LLM Top 10 2025, and OWASP MCP Top 10 2025.
+Findings that share a file, a starting line, and the same primary OWASP Top 10 category become one card. The card keeps every engine and rule id. Every finding is tagged with OWASP Top 10 2021. OWASP LLM Top 10 2025 and OWASP MCP Top 10 2025 tags are attached only when the finding itself involves AI-agent, LLM, or MCP files or code. A scan of a repository with no AI-agent config files shows **No AI-agent config files found**.
+
+Dependency CVEs from the same lockfile stay on one grouped card. The card shows the exact CVE count. Expanding it lists each CVE with its own ID, package, version, severity, title, and description.
+
+Each finding is marked **High-signal** or **Audit**. High-signal cards cover injection, auth, weak hashing, deserialization, secrets, SSRF, and path traversal. Audit cards cover noisier hardening or style hints. The report lists high-signal findings first.
 
 User reports stay in process memory for the owning session and expire after 30 minutes of idle time. **Clear** deletes the session report. Export JSON, SARIF, or PDF from the report page in that same browser session. The sample report is always public. It uses fake synthetic example data and is not a scan of a real repository. User scans stay session-only.
 
@@ -180,7 +186,7 @@ AgentGuard Report runs that same cfgaudit binary as one engine. The other engine
 
 ## Rules
 
-`rules/agentguard.yml` is a starter pack written for this repository and covered by the MIT license. It is not `semgrep-rules` and it is not `opengrep-rules`. The pack looks for remote install scripts, `eval` and `exec`, shell injection, server-side request sinks, prompt-injection text in agent instruction files, and model output passed to a shell or `Function`.
+Rules under `rules/` are original YAML written for this repository and covered by the MIT license. They are not `semgrep-rules` and they are not Commons Clause `opengrep-rules`. The pack looks for remote install scripts, `eval` and `exec`, shell injection, server-side request sinks, prompt-injection text in agent instruction files, and model output passed to a shell or `Function`. Additional original rules cover Ruby/Rails, JavaScript/TypeScript, Python, and Go sinks such as SQL interpolation, command execution, XSS, unsafe deserialization, weak hashes, path traversal, TLS verification skips, and hardcoded secrets. Each rule records a signal tier of `high-signal` or `audit`.
 
 `agentguard.js-ssrf-fetch` skips a `fetch` whose URL starts with a literal same-origin path, such as `` fetch(`/api/reports/${encodeURIComponent(id)}`) `` or `fetch('/api/' + id)`. A URL that starts with `//`, `/\`, `` `/${...}` ``, or `'/' + value` can reach another host, so the rule still flags it.
 

@@ -1,0 +1,330 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { challengeFindings, challengeNote } from "../src/domain/challenge.ts";
+import { emptyHints, NO_AI_CONFIG_LINE, type RawFinding } from "../src/domain/model.ts";
+import { normalizeFindings } from "../src/domain/normalize.ts";
+import { tagFinding } from "../src/domain/owasp.ts";
+import { reportToPdf } from "../src/domain/pdf-export.ts";
+import { resolveBinary } from "../src/process/which.ts";
+import { detectAiConfig } from "../src/scan/ai-surface.ts";
+import { scanDirectory } from "../src/scan/pipeline.ts";
+import { opengrepPlugin } from "../src/scanners/opengrep.ts";
+import { parseTrivy } from "../src/scanners/parsers.ts";
+import { extractText, getDocumentProxy } from "unpdf";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const requireEngines = process.env.AGENTGUARD_REQUIRE_ENGINES === "1";
+
+function raw(overrides: Partial<RawFinding>): RawFinding {
+  return {
+    engine: "trivy",
+    ruleId: "CVE-2024-0001",
+    title: "Example advisory",
+    message: "pkg 1.0.0 is flagged as CVE-2024-0001. Example advisory",
+    severity: "high",
+    path: "Gemfile.lock",
+    startLine: 1,
+    endLine: 1,
+    fixHint: "Upgrade pkg.",
+    hints: emptyHints(),
+    ...overrides,
+  };
+}
+
+test("non-AI findings do not receive LLM or MCP tags", () => {
+  const tags = tagFinding(raw({
+    engine: "zizmor",
+    ruleId: "zizmor/unpinned-uses",
+    title: "unpinned action",
+    message: "A workflow uses a mutable tag.",
+    path: ".github/workflows/ci.yml",
+  }));
+  assert.deepEqual(tags.llm, []);
+  assert.deepEqual(tags.mcp, []);
+  const docker = tagFinding(raw({
+    engine: "opengrep",
+    ruleId: "agentguard.dockerfile-pipe-shell",
+    title: "pipe shell",
+    message: "Dockerfile pipes curl into bash.",
+    path: "Dockerfile",
+  }));
+  assert.equal(docker.llm.some((tag) => tag.includes("LLM06")), false);
+  assert.equal(docker.mcp.some((tag) => tag.includes("MCP02")), false);
+});
+
+test("a repository without AI-agent files reports that status and keeps LLM/MCP tags off", async () => {
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-no-ai-"));
+  try {
+    fs.writeFileSync(path.join(repoDir, "Dockerfile"), "FROM alpine:3.20\nUSER root\n");
+    fs.writeFileSync(path.join(repoDir, "app.rb"), "puts 'hello'\n");
+    const detected = detectAiConfig(repoDir);
+    assert.equal(detected.found, false);
+    assert.equal(detected.statusLine, NO_AI_CONFIG_LINE);
+    const report = await scanDirectory({
+      repoDir,
+      source: { kind: "fixture", name: "plain-ruby" },
+      commitSha: null,
+      rulesDir: path.join(root, "rules"),
+      trivyCacheDir: path.join(repoDir, "trivy-cache"),
+    });
+    assert.equal(report.aiConfig?.statusLine, NO_AI_CONFIG_LINE);
+    for (const finding of report.findings) {
+      assert.equal(finding.owasp.llm.length, 0, finding.rules.join(","));
+      assert.equal(finding.owasp.mcp.length, 0, finding.rules.join(","));
+    }
+    assert.equal(report.challenge?.outcome, "skipped");
+    assert.match(report.challenge?.detail ?? "", /did not run/);
+    assert.match(report.challenge?.detail ?? "", /not verified or cleared/);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("grouped lockfile CVEs keep an exact count and never mix package fields", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-cve-"));
+  fs.writeFileSync(path.join(dir, "Gemfile.lock"), "GEM\n  concurrent-ruby (1.1.9)\n  actionmailbox (6.1.0)\n");
+  const parsed = parseTrivy(JSON.stringify({
+    Results: [{
+      Target: "Gemfile.lock",
+      Vulnerabilities: [
+        {
+          VulnerabilityID: "CVE-2021-1111",
+          PkgName: "concurrent-ruby",
+          InstalledVersion: "1.1.9",
+          Title: "concurrent-ruby race",
+          Description: "concurrent-ruby advisory text",
+          Severity: "HIGH",
+        },
+        {
+          VulnerabilityID: "CVE-2021-2222",
+          PkgName: "actionmailbox",
+          InstalledVersion: "6.1.0",
+          Title: "Action Mailbox leak",
+          Description: "Action Mailbox advisory text",
+          Severity: "MEDIUM",
+        },
+        {
+          VulnerabilityID: "CVE-2021-3333",
+          PkgName: "concurrent-ruby",
+          InstalledVersion: "1.1.9",
+          Title: "second concurrent-ruby issue",
+          Description: "another concurrent-ruby advisory",
+          Severity: "LOW",
+        },
+      ],
+    }],
+  }), dir);
+  assert.ok(parsed);
+  const { findings } = normalizeFindings(dir, parsed);
+  assert.equal(findings.length, 1);
+  const grouped = findings[0];
+  assert.ok(grouped);
+  assert.equal(grouped.cveCount, 3);
+  assert.match(grouped.title, /3 CVEs/);
+  assert.equal(grouped.groupedCves?.length, 3);
+  const byId = new Map(grouped.groupedCves?.map((entry) => [entry.id, entry]));
+  assert.equal(byId.get("CVE-2021-1111")?.packageName, "concurrent-ruby");
+  assert.equal(byId.get("CVE-2021-1111")?.title, "concurrent-ruby race");
+  assert.equal(byId.get("CVE-2021-1111")?.description, "concurrent-ruby advisory text");
+  assert.equal(byId.get("CVE-2021-2222")?.packageName, "actionmailbox");
+  assert.equal(byId.get("CVE-2021-2222")?.title, "Action Mailbox leak");
+  assert.equal(byId.get("CVE-2021-2222")?.description, "Action Mailbox advisory text");
+  assert.equal(byId.get("CVE-2021-2222")?.severity, "medium");
+  assert.equal(grouped.groupedCves?.some((entry) => entry.packageName === "concurrent-ruby" && entry.title.includes("Action Mailbox")), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("high-signal vulnerabilities stay separate from audit hints", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-signal-"));
+  fs.writeFileSync(path.join(dir, "app.js"), "eval(user)\n");
+  const { findings } = normalizeFindings(dir, [
+    raw({
+      engine: "opengrep",
+      ruleId: "agentguard.js-eval",
+      title: "eval",
+      message: "eval runs a string",
+      severity: "high",
+      path: "app.js",
+      hints: { top10: ["A03:2021 Injection"], llm: [], mcp: [], signal: "high-signal" },
+    }),
+    raw({
+      engine: "opengrep",
+      ruleId: "agentguard.js-jquery",
+      title: "jquery",
+      message: "jQuery is loaded. This is an audit hint.",
+      severity: "info",
+      path: "vendor.js",
+      startLine: 2,
+      hints: { top10: ["A06:2021 Vulnerable and Outdated Components"], llm: [], mcp: [], signal: "audit" },
+    }),
+  ]);
+  assert.equal(findings[0]?.signal, "high-signal");
+  assert.equal(findings.some((finding) => finding.signal === "audit"), true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a missing challenge key leaves findings unstamped and explains the skip", async () => {
+  const outcome = await challengeFindings([{
+    id: "one",
+    engines: ["opengrep"],
+    rules: ["agentguard.python-eval"],
+    title: "eval",
+    message: "eval runs a string",
+    severity: "high",
+    path: "src/handler.py",
+    startLine: 4,
+    endLine: 4,
+    snippet: "eval(user_code)",
+    owasp: { top10: ["A03:2021 Injection"], llm: [], mcp: [] },
+    explanation: { source: "fallback", impact: "Impact.", fix: "Fix." },
+    signal: "high-signal",
+  }], async () => {
+    throw new Error("challenge API should not be called");
+  }, { env: { AGENTGUARD_DISABLE_GROK: "1" } });
+  assert.equal(outcome.use.mode, "skipped");
+  assert.equal(outcome.findings[0]?.challenge, undefined);
+  assert.match(challengeNote(outcome.use) ?? "", /did not run/);
+});
+
+test("PDF export prints grouped CVE counts and the no-AI status line", async () => {
+  const { syntheticSampleReport } = await import("../src/scan/synthetic-sample.ts");
+  const report = syntheticSampleReport();
+  const first = report.findings[0];
+  assert.ok(first);
+  report.findings[0] = {
+    ...first,
+    title: "3 CVEs in Gemfile.lock",
+    path: "Gemfile.lock",
+    cveCount: 3,
+    groupedCves: [
+      { id: "CVE-2021-1111", packageName: "concurrent-ruby", version: "1.1.9", severity: "high", title: "concurrent-ruby race", description: "concurrent-ruby advisory text", fixHint: "Upgrade concurrent-ruby." },
+      { id: "CVE-2021-2222", packageName: "actionmailbox", version: "6.1.0", severity: "medium", title: "Action Mailbox leak", description: "Action Mailbox advisory text", fixHint: "Upgrade actionmailbox." },
+      { id: "CVE-2021-3333", packageName: "concurrent-ruby", version: "1.1.9", severity: "low", title: "second concurrent-ruby issue", description: "another concurrent-ruby advisory", fixHint: "Upgrade concurrent-ruby." },
+    ],
+  };
+  report.challenge = {
+    provider: "xai",
+    model: "grok-4.7",
+    outcome: "skipped",
+    detail: "The AI challenge pass did not run because no challenge key was provided. Findings were not verified or cleared.",
+  };
+  const pdf = await reportToPdf(report);
+  const document = await getDocumentProxy(new Uint8Array(pdf));
+  const { text } = await extractText(document, { mergePages: true });
+  const squashed = text.replace(/\s+/g, " ");
+  assert.match(squashed, /No AI-agent config files found/);
+  assert.match(squashed, /did not run/);
+  assert.match(squashed, /CVE count/);
+  assert.match(squashed, /concurrent-ruby/);
+  assert.match(squashed, /actionmailbox/);
+  assert.match(squashed, /Action Mailbox leak/);
+  assert.equal(squashed.includes("concurrent-ruby") && squashed.includes("Action Mailbox advisory text"), true);
+});
+
+test("original Opengrep rules flag planted Ruby, JavaScript, Python, and Go sinks", { timeout: 120_000 }, async (t) => {
+  if (resolveBinary("opengrep") === undefined) {
+    if (requireEngines) {
+      assert.fail("opengrep is required in this environment");
+    }
+    t.skip("opengrep is not installed");
+    return;
+  }
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-langs-"));
+  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-langs-home-"));
+  try {
+    fs.writeFileSync(path.join(repoDir, "app.rb"), [
+      "User.where(\"name = '#{params[:name]}'\")",
+      "system(\"ls #{params[:dir]}\")",
+      "html = params[:q].html_safe",
+      "Marshal.load(blob)",
+      "Digest::MD5.hexdigest(password)",
+      "params.permit!",
+      "",
+    ].join("\n"));
+    fs.writeFileSync(path.join(repoDir, "app.js"), [
+      "eval(user);",
+      "el.innerHTML = userHtml;",
+      "crypto.createHash('md5');",
+      "const token = \"supersecrettokenvalue\";",
+      "",
+    ].join("\n"));
+    fs.writeFileSync(path.join(repoDir, "app.py"), [
+      "cursor.execute(f\"select * from t where n = {name}\")",
+      "yaml.load(blob)",
+      "hashlib.md5(password)",
+      "pickle.loads(blob)",
+      "",
+    ].join("\n"));
+    fs.writeFileSync(path.join(repoDir, "main.go"), [
+      "package main",
+      "import (",
+      "  \"crypto/md5\"",
+      "  \"crypto/tls\"",
+      "  \"fmt\"",
+      "  \"os/exec\"",
+      ")",
+      "func run(user string) {",
+      "  db.Query(fmt.Sprintf(\"select * from t where n = %s\", user))",
+      "  exec.Command(\"bash\", \"-c\", user)",
+      "  md5.New()",
+      "  _ = tls.Config{InsecureSkipVerify: true}",
+      "}",
+      "",
+    ].join("\n"));
+    const run = await opengrepPlugin.scan({
+      repoDir,
+      homeDir,
+      rulesDir: path.join(root, "rules"),
+      trivyCacheDir: homeDir,
+    });
+    assert.equal(run.status.state, "ok", run.status.detail);
+    const rules = new Set(run.findings.map((finding) => finding.ruleId));
+    for (const id of [
+      "agentguard.ruby-sql-where-interp",
+      "agentguard.ruby-system",
+      "agentguard.ruby-html-safe",
+      "agentguard.ruby-marshal-load",
+      "agentguard.ruby-md5",
+      "agentguard.ruby-permit-bang",
+      "agentguard.js-eval",
+      "agentguard.js-innerhtml",
+      "agentguard.js-md5",
+      "agentguard.python-sql-format",
+      "agentguard.python-yaml-load",
+      "agentguard.python-md5",
+      "agentguard.python-pickle",
+      "agentguard.go-sql-sprintf",
+      "agentguard.go-exec-command",
+      "agentguard.go-insecure-tls",
+    ]) {
+      assert.equal(rules.has(id), true, `missing ${id}; got ${[...rules].join(", ")}`);
+    }
+    for (const finding of run.findings) {
+      assert.equal(finding.hints.llm.length, 0, finding.ruleId);
+    }
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(homeDir, { recursive: true, force: true });
+  }
+});
+
+test("rules stay original MIT YAML and do not vendor third-party rule packs", () => {
+  const rulesDir = path.join(root, "rules");
+  const files = fs.readdirSync(rulesDir).filter((name) => name.endsWith(".yml"));
+  assert.ok(files.includes("agentguard.yml"));
+  assert.ok(files.includes("ruby.yml"));
+  assert.ok(files.includes("javascript.yml"));
+  assert.ok(files.includes("python.yml"));
+  assert.ok(files.includes("go.yml"));
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(rulesDir, file), "utf8");
+    assert.match(text, /MIT licensed/);
+    assert.match(text, /not derived from semgrep-rules or opengrep-rules/);
+    assert.equal(text.includes("Commons Clause"), false);
+    assert.equal(/semgrep-rules\//.test(text), false);
+  }
+});

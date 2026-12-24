@@ -43,19 +43,26 @@ export function verdictLabel(verdict: ChallengeVerdictKind): string {
 }
 
 export function challengeRejectedNote(): string {
-  return "That challenge key was rejected. Findings stay visible with an uncertain challenge verdict.";
+  return "The AI challenge pass did not run because that challenge key was rejected. Findings were not verified or cleared.";
 }
 
 export function challengeLimitedNote(): string {
-  return "The challenge provider rate-limited that key. Findings stay visible with an uncertain challenge verdict.";
+  return "The AI challenge pass did not run because the provider rate-limited that key. Findings were not verified or cleared.";
 }
 
 export function challengeUnavailableNote(): string {
-  return "The challenge request did not finish. Findings stay visible with an uncertain challenge verdict.";
+  return "The AI challenge pass did not finish. Findings were not verified or cleared.";
 }
 
 export function challengeCappedNote(): string {
-  return "The challenge pass reviewed Opengrep findings first, then kept every other engine in the budget. Remaining findings stay visible with an uncertain challenge verdict.";
+  return "The challenge pass reviewed a capped subset of findings. Remaining findings stay visible and were not verified or cleared.";
+}
+
+export function challengeSkippedNote(reason: "missing-key" | "disabled" = "missing-key"): string {
+  if (reason === "disabled") {
+    return "The AI challenge pass did not run because it is disabled in this environment. Findings were not verified or cleared.";
+  }
+  return "The AI challenge pass did not run because no challenge key was provided. Findings were not verified or cleared.";
 }
 
 export function isChallengeNote(value: string): boolean {
@@ -63,6 +70,8 @@ export function isChallengeNote(value: string): boolean {
     value === challengeRejectedNote() ||
     value === challengeLimitedNote() ||
     value === challengeUnavailableNote() ||
-    value === challengeCappedNote()
+    value === challengeCappedNote() ||
+    value === challengeSkippedNote("missing-key") ||
+    value === challengeSkippedNote("disabled")
   );
 }

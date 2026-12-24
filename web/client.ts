@@ -41,8 +41,21 @@ type ChallengeVerdict = {
   model: string;
 };
 
+type GroupedCve = {
+  id: string;
+  packageName: string;
+  version: string;
+  severity: string;
+  title: string;
+  description: string;
+  fixHint: string;
+};
+
 type Finding = PromptFinding & {
   id: string;
+  signal?: "high-signal" | "audit";
+  cveCount?: number;
+  groupedCves?: GroupedCve[];
   challenge?: ChallengeVerdict;
   candidatePatch?: { patch: string; rationale: string; model: string };
 };
@@ -55,7 +68,8 @@ type Report = {
   engines: Record<string, EngineStatus>;
   findings: Finding[];
   omittedFindings: number;
-  challenge?: { provider: string; model: string; outcome: string };
+  challenge?: { provider: string; model: string; outcome: string; detail?: string };
+  aiConfig?: { found: boolean; files: string[]; statusLine: string };
   remediationTarget?: RemediationTarget;
 };
 
@@ -384,7 +398,7 @@ let selfHostedMode = document.body.dataset.selfHosted === "1";
 const CHALLENGE_MODEL_DEFAULTS: Record<string, string> = {
   openai: "gpt-6.2-sol",
   gemini: "gemini-4-neon",
-  xai: "grok-4-fast",
+  xai: "grok-4.7",
 };
 
 const FIX_MODEL_DEFAULTS: Record<string, string> = {
@@ -604,7 +618,7 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
     root.append(el("p", "status", byokNote));
   }
   if (challengeNote) {
-    root.append(el("p", "status", challengeNote));
+    root.append(el("p", "challenge-banner", challengeNote));
   }
   const label = repoLabel(report.source);
   const review = loadReview(report.id, report.scannedAt);
@@ -620,8 +634,15 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
   const reviewSummary = el("p", "review-summary");
   intro.append(reviewSummary);
   intro.append(el("p", "patch-note", PATCH_REVIEW_NOTE));
-  if (report.challenge) {
+  if (report.challenge && report.challenge.outcome !== "ok") {
+    intro.append(el("p", "challenge-banner", report.challenge.detail ?? `The AI challenge pass did not verify findings (${report.challenge.outcome}). Findings were not verified or cleared.`));
+  } else if (report.challenge) {
     intro.append(el("p", "status", `Challenge pass: ${report.challenge.model} (${report.challenge.outcome}). Original scanner findings stay visible.`));
+  } else if (!challengeNote) {
+    intro.append(el("p", "challenge-banner", "The AI challenge pass did not run because no challenge key was provided. Findings were not verified or cleared."));
+  }
+  if (report.aiConfig?.statusLine) {
+    intro.append(el("p", "ai-config-status", report.aiConfig.statusLine));
   }
   const omitted = omissionSentence(report.findings.length, report.omittedFindings ?? 0);
   if (omitted) {
@@ -675,7 +696,7 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
   action.append(intro, tools);
   root.append(action);
 
-  const filter = { severity: "all" as (typeof SEVERITY_TABS)[number], engine: "all", owasp: "all", query: "" };
+  const filter = { severity: "all" as (typeof SEVERITY_TABS)[number], engine: "all", owasp: "all", query: "", signal: "all" as "all" | "high-signal" | "audit" };
   const controls = el("div", "controls");
   const list = el("div");
   list.id = "findings";
@@ -693,7 +714,7 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
     }
     return reviewOf(finding) !== "dismissed";
   });
-  const filtered = () => filter.severity !== "all" || filter.engine !== "all" || filter.owasp !== "all" || filter.query.trim().length > 0 || reviewFilter.value !== "open";
+  const filtered = () => filter.severity !== "all" || filter.engine !== "all" || filter.owasp !== "all" || filter.signal !== "all" || filter.query.trim().length > 0 || reviewFilter.value !== "open";
 
   copyAll.addEventListener("click", () => {
     const prompt = reportFixPrompt({
@@ -733,6 +754,15 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
     filter.engine = engine.value;
     sync();
   });
+  const signal = el("select");
+  signal.setAttribute("aria-label", "Signal tier");
+  signal.append(new Option("All signals", "all"));
+  signal.append(new Option("High-signal vulnerabilities", "high-signal"));
+  signal.append(new Option("Audit and hardening hints", "audit"));
+  signal.addEventListener("change", () => {
+    filter.signal = signal.value === "audit" || signal.value === "high-signal" ? signal.value : "all";
+    sync();
+  });
   const owasp = el("select");
   owasp.setAttribute("aria-label", "OWASP");
   owasp.append(new Option("All OWASP", "all"));
@@ -760,7 +790,7 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
     reviewFilter.value = reviewSelect.value === "dismissed" || reviewSelect.value === "all" ? reviewSelect.value : "open";
     sync();
   });
-  controls.append(tabs, engine, owasp, search, reviewSelect);
+  controls.append(tabs, engine, signal, owasp, search, reviewSelect);
 
   const drawFindings = () => {
     list.replaceChildren();
@@ -769,13 +799,23 @@ function renderReport(report: Report, byokNote?: string, challengeNote?: string)
       list.append(el("p", "status", "No findings match."));
       return;
     }
-    for (const finding of rows) {
-      list.append(findingCard(label, finding, report.remediationTarget, reviewOf(finding), (next) => {
-        review[finding.id] = next;
-        saveReview(report.id, report.scannedAt, review);
-        sync();
-      }));
-    }
+    const high = rows.filter((finding) => (finding.signal ?? "high-signal") !== "audit");
+    const audit = rows.filter((finding) => finding.signal === "audit");
+    const appendGroup = (title: string, group: Finding[]) => {
+      if (group.length === 0) {
+        return;
+      }
+      list.append(el("h2", "signal-heading", title));
+      for (const finding of group) {
+        list.append(findingCard(label, finding, report.remediationTarget, reviewOf(finding), (next) => {
+          review[finding.id] = next;
+          saveReview(report.id, report.scannedAt, review);
+          sync();
+        }));
+      }
+    };
+    appendGroup("High-signal vulnerabilities", high);
+    appendGroup("Audit and hardening hints", audit);
   };
 
   function sync(): void {
@@ -818,11 +858,14 @@ function owaspTags(findings: Finding[]): string[] {
   return [...tags];
 }
 
-function matches(finding: Finding, filter: { severity: string; engine: string; owasp: string; query: string }): boolean {
+function matches(finding: Finding, filter: { severity: string; engine: string; owasp: string; query: string; signal?: string }): boolean {
   if (filter.severity !== "all" && finding.severity !== filter.severity) {
     return false;
   }
   if (filter.engine !== "all" && !finding.engines.includes(filter.engine)) {
+    return false;
+  }
+  if (filter.signal && filter.signal !== "all" && (finding.signal ?? "high-signal") !== filter.signal) {
     return false;
   }
   if (filter.owasp !== "all") {
@@ -835,7 +878,8 @@ function matches(finding: Finding, filter: { severity: string; engine: string; o
   if (query.length === 0) {
     return true;
   }
-  const haystack = `${plainTitle(finding)} ${finding.path} ${finding.message}`.toLowerCase();
+  const nested = (finding.groupedCves ?? []).map((cve) => `${cve.id} ${cve.packageName} ${cve.title} ${cve.description}`).join(" ");
+  const haystack = `${plainTitle(finding)} ${finding.path} ${finding.message} ${nested}`.toLowerCase();
   return haystack.includes(query);
 }
 
@@ -852,10 +896,32 @@ function findingCard(
 ): HTMLElement {
   const card = el("article", `finding ${finding.severity}${review === "dismissed" ? " dismissed" : ""}`);
   card.dataset.findingId = finding.id;
-  card.append(el("p", "severity", finding.severity));
+  const badges = el("div", "finding-badges");
+  badges.append(el("p", "severity", finding.severity));
+  const signalTier = finding.signal ?? "high-signal";
+  const signalBadge = el("p", `signal-badge ${signalTier}`, signalTier === "audit" ? "◆ Audit hint" : "▲ High-signal");
+  badges.append(signalBadge);
+  card.append(badges);
   card.append(el("h2", undefined, plainTitle(finding)));
   card.append(el("p", "path", `${finding.path}:${String(finding.startLine)}`));
+  if ((finding.cveCount ?? 0) > 0) {
+    card.append(el("p", "cve-count", `${String(finding.cveCount)} ${finding.cveCount === 1 ? "CVE" : "CVEs"} in this grouped row`));
+  }
   card.append(el("p", "scanner-finding", finding.message));
+  if (finding.groupedCves && finding.groupedCves.length > 0) {
+    const nested = el("details", "cve-group");
+    nested.open = finding.groupedCves.length <= 8;
+    nested.append(el("summary", undefined, `Show ${String(finding.groupedCves.length)} grouped ${finding.groupedCves.length === 1 ? "CVE" : "CVEs"}`));
+    for (const cve of finding.groupedCves) {
+      const row = el("article", "cve-entry");
+      row.append(el("p", "cve-id", `${cve.id} · ${cve.severity}`));
+      row.append(el("p", "meta", `${cve.packageName} ${cve.version}`));
+      row.append(el("p", undefined, cve.title));
+      row.append(el("p", "meta", cve.description));
+      nested.append(row);
+    }
+    card.append(nested);
+  }
   if (finding.challenge) {
     const box = el("div", `challenge ${finding.challenge.verdict}`);
     box.append(el("span", "badge", verdictLabel(finding.challenge.verdict)));
@@ -929,7 +995,7 @@ function findingCard(
   const meta = el("details", "meta");
   meta.append(el("summary", undefined, "Source"));
   meta.append(el("p", "meta", `${finding.engines.join(", ")} · ${finding.rules.join(", ")}`));
-  meta.append(el("p", "meta", [...finding.owasp.top10, ...finding.owasp.llm, ...finding.owasp.mcp].join(" · ")));
+  meta.append(el("p", "meta", [...finding.owasp.top10, ...finding.owasp.llm, ...finding.owasp.mcp].filter((tag) => tag.length > 0).join(" · ")));
   card.append(meta);
   return card;
 }

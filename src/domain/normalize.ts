@@ -7,11 +7,14 @@ import {
   type DependencyRef,
   type EngineId,
   type Finding,
+  type GroupedCve,
   type OwaspTags,
   type RawFinding,
   type Severity,
+  type SignalTier,
 } from "./model.ts";
 import { primaryCluster, tagFinding } from "./owasp.ts";
+import { higherSignal, signalOf } from "./signal.ts";
 
 const CRITICAL_RULES = new Set([
   "CFG001",
@@ -45,11 +48,36 @@ type Draft = {
   endLine: number;
   fixHint: string;
   owasp: OwaspTags;
+  signal: SignalTier;
   dependencyRefs: DependencyRef[];
+  groupedCves: GroupedCve[];
 };
 
-function dependencyRefFrom(message: string): DependencyRef | undefined {
-  const match = /^(\S+) (\S+) is flagged as /.exec(message);
+function isCveFinding(raw: RawFinding): boolean {
+  return raw.engine === "trivy" && (raw.ruleId.startsWith("CVE-") || raw.ruleId.startsWith("GHSA-") || raw.cve !== undefined);
+}
+
+function cveFrom(raw: RawFinding): GroupedCve {
+  if (raw.cve) {
+    return raw.cve;
+  }
+  const match = /^(\S+) (\S+) is flagged as (\S+)\. (.*)$/.exec(raw.message);
+  return {
+    id: raw.ruleId,
+    packageName: match?.[1] ?? "dependency",
+    version: match?.[2] ?? "",
+    severity: raw.severity,
+    title: raw.title,
+    description: match?.[4] ?? raw.message,
+    fixHint: raw.fixHint,
+  };
+}
+
+function dependencyRefFrom(raw: RawFinding): DependencyRef | undefined {
+  if (raw.cve) {
+    return { name: raw.cve.packageName, version: raw.cve.version };
+  }
+  const match = /^(\S+) (\S+) is flagged as /.exec(raw.message);
   if (match?.[1] === undefined || match[2] === undefined) {
     return undefined;
   }
@@ -66,6 +94,13 @@ function rememberRef(refs: DependencyRef[], ref: DependencyRef | undefined): voi
   refs.push(ref);
 }
 
+function rememberCve(entries: GroupedCve[], entry: GroupedCve): void {
+  if (entries.some((item) => item.id === entry.id && item.packageName === entry.packageName && item.version === entry.version)) {
+    return;
+  }
+  entries.push(entry);
+}
+
 function severityOf(raw: RawFinding): Severity {
   if (raw.severity === "critical" || CRITICAL_RULES.has(raw.ruleId)) {
     return "critical";
@@ -78,13 +113,13 @@ function severityOf(raw: RawFinding): Severity {
 
 function unionTags(left: OwaspTags, right: OwaspTags): OwaspTags {
   return {
-    top10: mergeList(left.top10, right.top10),
+    top10: mergeNonEmpty(left.top10, right.top10),
     llm: mergeList(left.llm, right.llm),
     mcp: mergeList(left.mcp, right.mcp),
   };
 }
 
-function mergeList(left: [string, ...string[]], right: [string, ...string[]]): [string, ...string[]] {
+function mergeList(left: string[], right: string[]): string[] {
   const seen = new Set<string>();
   const values: string[] = [];
   for (const value of [...left, ...right]) {
@@ -93,6 +128,11 @@ function mergeList(left: [string, ...string[]], right: [string, ...string[]]): [
       values.push(value);
     }
   }
+  return values;
+}
+
+function mergeNonEmpty(left: [string, ...string[]], right: [string, ...string[]]): [string, ...string[]] {
+  const values = mergeList(left, right);
   const first = values[0] ?? left[0];
   return [first, ...values.slice(1)];
 }
@@ -102,7 +142,39 @@ function clip(value: string, max: number): string {
   return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
 }
 
+function groupedCveTitle(path: string, count: number): string {
+  return `${String(count)} ${count === 1 ? "CVE" : "CVEs"} in ${path}`;
+}
+
+function groupedCveMessage(path: string, entries: GroupedCve[]): string {
+  const packages = [...new Set(entries.map((entry) => entry.packageName))];
+  const preview = packages.slice(0, 4).join(", ");
+  const extra = packages.length > 4 ? `, and ${String(packages.length - 4)} more` : "";
+  return `${String(entries.length)} dependency ${entries.length === 1 ? "advisory" : "advisories"} in ${path} covering ${preview}${extra}. Expand the grouped row to read each CVE with its own package, version, severity, title, and description.`;
+}
+
 export type PendingFinding = Omit<Finding, "explanation"> & { fixHint: string };
+
+function draftFrom(raw: RawFinding, key: string, owasp: OwaspTags, severity: Severity): Draft {
+  const draft: Draft = {
+    id: createHash("sha256").update(key).digest("hex").slice(0, 16),
+    engines: [raw.engine],
+    rules: [raw.ruleId],
+    title: clip(raw.title, 180),
+    message: clip(raw.message, 700),
+    severity,
+    path: raw.path,
+    startLine: raw.startLine,
+    endLine: raw.endLine,
+    fixHint: raw.fixHint,
+    owasp,
+    signal: signalOf(raw),
+    dependencyRefs: [],
+    groupedCves: [],
+  };
+  rememberRef(draft.dependencyRefs, dependencyRefFrom(raw));
+  return draft;
+}
 
 export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
   findings: PendingFinding[];
@@ -116,25 +188,37 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
     }
     const severity = severityOf(raw);
     const owasp = tagFinding(raw);
+    if (isCveFinding(raw)) {
+      const key = `cve-group:${path}`;
+      const entry = cveFrom({ ...raw, severity });
+      const existing = groups.get(key);
+      if (!existing) {
+        const draft = draftFrom(raw, key, owasp, severity);
+        rememberCve(draft.groupedCves, entry);
+        draft.title = groupedCveTitle(path, 1);
+        draft.message = groupedCveMessage(path, draft.groupedCves);
+        groups.set(key, draft);
+        continue;
+      }
+      rememberCve(existing.groupedCves, entry);
+      if (!existing.rules.includes(raw.ruleId)) {
+        existing.rules.push(raw.ruleId);
+      }
+      if (SEVERITY_RANK[severity] > SEVERITY_RANK[existing.severity]) {
+        existing.severity = severity;
+      }
+      existing.signal = higherSignal(existing.signal, signalOf(raw));
+      existing.owasp = unionTags(existing.owasp, owasp);
+      rememberRef(existing.dependencyRefs, dependencyRefFrom(raw));
+      existing.title = groupedCveTitle(path, existing.groupedCves.length);
+      existing.message = groupedCveMessage(path, existing.groupedCves);
+      existing.fixHint = `Upgrade each flagged package to a version that is no longer listed. ${String(existing.groupedCves.length)} CVEs are grouped on this lockfile.`;
+      continue;
+    }
     const key = primaryCluster(path, raw.startLine, owasp);
     const existing = groups.get(key);
     if (!existing) {
-      const draft: Draft = {
-        id: createHash("sha256").update(key).digest("hex").slice(0, 16),
-        engines: [raw.engine],
-        rules: [raw.ruleId],
-        title: clip(raw.title, 180),
-        message: clip(raw.message, 700),
-        severity,
-        path,
-        startLine: raw.startLine,
-        endLine: raw.endLine,
-        fixHint: raw.fixHint,
-        owasp,
-        dependencyRefs: [],
-      };
-      rememberRef(draft.dependencyRefs, dependencyRefFrom(raw.message));
-      groups.set(key, draft);
+      groups.set(key, draftFrom(raw, key, owasp, severity));
       continue;
     }
     if (!existing.engines.includes(raw.engine)) {
@@ -153,10 +237,14 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
     }
     existing.endLine = Math.max(existing.endLine, raw.endLine);
     existing.owasp = unionTags(existing.owasp, owasp);
-    rememberRef(existing.dependencyRefs, dependencyRefFrom(raw.message));
+    existing.signal = higherSignal(existing.signal, signalOf(raw));
+    rememberRef(existing.dependencyRefs, dependencyRefFrom(raw));
   }
 
   const drafts = [...groups.values()].sort((left, right) => {
+    if (left.signal !== right.signal) {
+      return left.signal === "high-signal" ? -1 : 1;
+    }
     const bySeverity = SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity];
     if (bySeverity !== 0) {
       return bySeverity;
@@ -170,6 +258,7 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
   const kept = drafts.slice(0, MAX_FINDINGS);
   const findings = kept.map((draft) => {
     const engines = ENGINE_IDS.filter((id) => draft.engines.includes(id));
+    const grouped = draft.groupedCves;
     return {
       id: draft.id,
       engines: engines.length > 0 ? engines : draft.engines,
@@ -182,8 +271,10 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
       endLine: draft.endLine,
       snippet: readSnippet(repoDir, draft.path, draft.startLine, draft.endLine),
       owasp: draft.owasp,
+      signal: draft.signal,
       fixHint: draft.fixHint,
       ...(draft.dependencyRefs.length > 0 ? { dependencyRefs: draft.dependencyRefs } : {}),
+      ...(grouped.length > 0 ? { groupedCves: grouped, cveCount: grouped.length } : {}),
     };
   });
   return { findings, omittedFindings };

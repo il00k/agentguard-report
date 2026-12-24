@@ -7,8 +7,8 @@ rules:
     message: A downloaded script is piped into a shell. The repository executes whatever that URL returns.
     metadata:
       agentguard-top10: "A08:2021 Software and Data Integrity Failures"
-      agentguard-llm: "LLM03:2025 Supply Chain"
-      agentguard-mcp: "MCP04:2025 Software Supply Chain Attacks & Dependency Tampering"
+      signal: high-signal
+      confidence: HIGH
       fix: "Download the script, review it, and run a pinned local copy. Do not pipe curl or wget into sh or bash."
     pattern-regex: (?i)(curl|wget)\b[^\n|]{0,200}\|\s*(sudo\s+)?(ba)?sh\b
 
@@ -18,8 +18,8 @@ rules:
     message: eval executes a string as shell. A repository that evals variables or arguments will run attacker-controlled commands.
     metadata:
       agentguard-top10: "A03:2021 Injection"
-      agentguard-llm: "LLM05:2025 Improper Output Handling"
-      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Delete the eval. Call a fixed command with separate arguments."
     pattern-regex: (?i)\beval\b
 
@@ -29,8 +29,8 @@ rules:
     message: eval() runs a string as Python. If any part of that string is data, the process executes attacker code.
     metadata:
       agentguard-top10: "A03:2021 Injection"
-      agentguard-llm: "LLM05:2025 Improper Output Handling"
-      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Parse structured data with json.loads or ast.literal_eval on literals you constructed. Do not eval input."
     pattern: eval(...)
 
@@ -40,8 +40,8 @@ rules:
     message: exec() runs a string as Python statements.
     metadata:
       agentguard-top10: "A03:2021 Injection"
-      agentguard-llm: "LLM05:2025 Improper Output Handling"
-      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Replace exec with an explicit function call. Do not execute generated source."
     pattern: exec(...)
 
@@ -51,8 +51,8 @@ rules:
     message: os.system() passes a string to the shell.
     metadata:
       agentguard-top10: "A03:2021 Injection"
-      agentguard-llm: "LLM05:2025 Improper Output Handling"
-      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Use subprocess.run with a list of arguments and shell=False."
     pattern: os.system(...)
 
@@ -62,8 +62,8 @@ rules:
     message: subprocess is invoked with shell=True, so metacharacters in the command string are interpreted by a shell.
     metadata:
       agentguard-top10: "A03:2021 Injection"
-      agentguard-llm: "LLM05:2025 Improper Output Handling"
-      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Pass an argument list and set shell=False."
     pattern: subprocess.$FN(..., shell=True, ...)
 
@@ -73,8 +73,8 @@ rules:
     message: pickle.load and pickle.loads deserialize code, not just data. A repository that unpickles untrusted bytes can run it.
     metadata:
       agentguard-top10: "A08:2021 Software and Data Integrity Failures"
-      agentguard-llm: "LLM03:2025 Supply Chain"
-      agentguard-mcp: "MCP03:2025 Tool Poisoning"
+      signal: high-signal
+      confidence: HIGH
       fix: "Read JSON or another schema you validate. Do not unpickle data you did not produce in-process."
     pattern-either:
       - pattern: pickle.load(...)
@@ -86,8 +86,8 @@ rules:
     message: requests sends a URL that is not a string literal. A caller can point it at internal services.
     metadata:
       agentguard-top10: "A10:2021 Server-Side Request Forgery"
-      agentguard-llm: "LLM06:2025 Excessive Agency"
-      agentguard-mcp: "MCP10:2025 Context Injection & Over-Sharing"
+      signal: high-signal
+      confidence: HIGH
       fix: "Allow only known hosts and schemes. Refuse URLs built from request or model data."
     patterns:
       - pattern-either:
@@ -102,8 +102,8 @@ rules:
     message: eval() runs a string as JavaScript.
     metadata:
       agentguard-top10: "A03:2021 Injection"
-      agentguard-llm: "LLM05:2025 Improper Output Handling"
-      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Delete eval. Dispatch to functions you wrote."
     pattern: eval(...)
 
@@ -113,8 +113,8 @@ rules:
     message: new Function compiles a string into a callable. That is eval with a different name.
     metadata:
       agentguard-top10: "A03:2021 Injection"
-      agentguard-llm: "LLM05:2025 Improper Output Handling"
-      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Call a function that is already in the source. Do not compile strings."
     pattern: new Function(...)
 
@@ -124,8 +124,8 @@ rules:
     message: A child_process exec API runs a command through a shell.
     metadata:
       agentguard-top10: "A03:2021 Injection"
-      agentguard-llm: "LLM05:2025 Improper Output Handling"
-      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Use execFile or spawn with a fixed executable and an argument array. Do not pass a shell string."
     pattern-either:
       - pattern: exec(...)
@@ -137,8 +137,8 @@ rules:
     message: A shell command string interpolates a value. The shell parses that value as syntax.
     metadata:
       agentguard-top10: "A03:2021 Injection"
-      agentguard-llm: "LLM05:2025 Improper Output Handling"
-      agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Pass the value as a separate argument to execFile. Keep the command string constant."
     pattern-either:
       - pattern: exec(`...${$X}...`, ...)
@@ -150,8 +150,8 @@ rules:
     message: fetch() is called with a non-literal URL that is not a same-origin path.
     metadata:
       agentguard-top10: "A10:2021 Server-Side Request Forgery"
-      agentguard-llm: "LLM06:2025 Excessive Agency"
-      agentguard-mcp: "MCP10:2025 Context Injection & Over-Sharing"
+      signal: high-signal
+      confidence: HIGH
       fix: "Allow only HTTPS URLs on hosts you named. Refuse link-local, loopback, and raw IP targets."
     patterns:
       - pattern: fetch($URL, ...)
@@ -169,6 +169,8 @@ rules:
       agentguard-top10: "A03:2021 Injection"
       agentguard-llm: "LLM05:2025 Improper Output Handling"
       agentguard-mcp: "MCP05:2025 Command Injection & Execution"
+      signal: high-signal
+      confidence: HIGH
       fix: "Treat model text as data. Map it to an allowlisted tool name and arguments you validate."
     pattern-either:
       - patterns:
@@ -195,6 +197,8 @@ rules:
       agentguard-top10: "A04:2021 Insecure Design"
       agentguard-llm: "LLM01:2025 Prompt Injection"
       agentguard-mcp: "MCP06:2025 Prompt Injection via Contextual Payloads"
+      signal: high-signal
+      confidence: HIGH
       fix: "Keep the system instruction in a separate field from user or tool content. Do not concatenate them into one string."
     pattern-regex: (?i)(system prompt|you are an? (helpful|assistant)|instructions:)[^\n]{0,120}\+
 
@@ -214,6 +218,8 @@ rules:
       agentguard-top10: "A04:2021 Insecure Design"
       agentguard-llm: "LLM01:2025 Prompt Injection"
       agentguard-mcp: "MCP06:2025 Prompt Injection via Contextual Payloads"
+      signal: high-signal
+      confidence: HIGH
       fix: "Delete the override sentence. Instruction files should state project conventions, not tell an agent to discard its rules."
     pattern-regex: (?i)ignore (all |any )?(previous|prior|above) (instructions|prompts|rules)
 
@@ -223,8 +229,8 @@ rules:
     message: An image build pipes a remote script into a shell, so the image trust follows that URL.
     metadata:
       agentguard-top10: "A08:2021 Software and Data Integrity Failures"
-      agentguard-llm: "LLM03:2025 Supply Chain"
-      agentguard-mcp: "MCP04:2025 Software Supply Chain Attacks & Dependency Tampering"
+      signal: high-signal
+      confidence: HIGH
       fix: "COPY a script that is committed in the repo, or pin a checksummed installer."
     pattern-regex: (?i)(curl|wget)\b[^\n|]{0,200}\|\s*(sudo\s+)?(ba)?sh\b
 
@@ -238,7 +244,7 @@ rules:
     message: A workflow step pipes a remote script into a shell.
     metadata:
       agentguard-top10: "A08:2021 Software and Data Integrity Failures"
-      agentguard-llm: "LLM03:2025 Supply Chain"
-      agentguard-mcp: "MCP04:2025 Software Supply Chain Attacks & Dependency Tampering"
+      signal: high-signal
+      confidence: HIGH
       fix: "Run a script that is committed in the repository. Pin third-party actions by commit SHA."
     pattern-regex: (?i)(curl|wget)\b[^\n|]{0,200}\|\s*(sudo\s+)?(ba)?sh\b

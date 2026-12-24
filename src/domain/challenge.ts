@@ -9,6 +9,7 @@ import {
   challengeCappedNote,
   challengeLimitedNote,
   challengeRejectedNote,
+  challengeSkippedNote,
   challengeUnavailableNote,
   isChallengeConfidence,
   isChallengeProvider,
@@ -20,6 +21,7 @@ import {
   type RemediationTarget,
 } from "./challenge-copy.ts";
 import { SEVERITY_RANK, type Finding, type Severity } from "./model.ts";
+import { DEFAULT_GROK_MODEL, resolveGrokModel } from "./models.ts";
 
 export {
   CHALLENGE_HEADER,
@@ -28,6 +30,7 @@ export {
   challengeCappedNote,
   challengeLimitedNote,
   challengeRejectedNote,
+  challengeSkippedNote,
   challengeUnavailableNote,
   isChallengeConfidence,
   isChallengeProvider,
@@ -43,7 +46,7 @@ export {
 export const CHALLENGE_MODELS: Record<ChallengeProvider, string> = {
   openai: "gpt-6.2-sol",
   gemini: "gemini-4-neon",
-  xai: "grok-4-fast",
+  xai: DEFAULT_GROK_MODEL,
 };
 
 export const REMEDIATION_MODELS: Record<RemediationTarget, string> = {
@@ -79,8 +82,10 @@ export type CandidatePatch = {
   model: string;
 };
 
+export type ChallengeSkipReason = "missing-key" | "disabled";
+
 export type ChallengeUse =
-  | { mode: "skipped" }
+  | { mode: "skipped"; reason: ChallengeSkipReason }
   | { mode: "cli"; provider: "xai"; model: string; outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" }
   | { mode: "byok"; provider: ChallengeProvider; model: string; outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" };
 
@@ -150,7 +155,8 @@ export function remediationTargetFrom(value: unknown): RemediationTarget | undef
 
 export function challengeModelFor(provider: ChallengeProvider, requested: unknown): string {
   if (typeof requested === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(requested.trim())) {
-    return requested.trim();
+    const trimmed = requested.trim();
+    return provider === "xai" ? resolveGrokModel(trimmed) : trimmed;
   }
   return CHALLENGE_MODELS[provider];
 }
@@ -621,7 +627,8 @@ export async function challengeFindings(
   options: ChallengeOptions,
 ): Promise<{ findings: Finding[]; use: ChallengeUse }> {
   const provider = options.provider ?? "openai";
-  const model = options.model && options.model.trim().length > 0 ? options.model.trim() : CHALLENGE_MODELS[provider];
+  const requestedModel = options.model && options.model.trim().length > 0 ? options.model.trim() : CHALLENGE_MODELS[provider];
+  const model = provider === "xai" ? resolveGrokModel(requestedModel) : requestedModel;
   const secret = options.apiKey?.trim();
   const env = options.env ?? process.env;
   const cliAllowed = !secret
@@ -630,17 +637,17 @@ export async function challengeFindings(
     && env.AGENTGUARD_DISABLE_GROK !== "1"
     && (provider === "xai" || options.provider === undefined);
   if (!secret && !cliAllowed) {
-    return { findings, use: { mode: "skipped" } };
+    return { findings, use: { mode: "skipped", reason: env.AGENTGUARD_DISABLE_GROK === "1" ? "disabled" : "missing-key" } };
   }
   if (!secret && cliAllowed) {
     const requested = options.model?.trim();
     const cliModel = options.provider === "xai" && requested && requested.length > 0
-      ? requested
+      ? resolveGrokModel(requested)
       : CHALLENGE_MODELS.xai;
     return challengeFindingsWithCli(findings, options, cliModel);
   }
   if (!secret) {
-    return { findings, use: { mode: "skipped" } };
+    return { findings, use: { mode: "skipped", reason: "missing-key" } };
   }
   const maxFindings = options.maxFindings ?? CHALLENGE_CAPS.maxFindings;
   const timeoutMs = options.timeoutMs ?? CHALLENGE_CAPS.timeoutMs;
@@ -648,10 +655,7 @@ export async function challengeFindings(
   const selected = selectChallengeFindings(findings, maxFindings);
   if (selected.length === 0 || maxCalls < 1) {
     return {
-      findings: findings.map((finding) => ({
-        ...finding,
-        challenge: uncertainVerdict(model, "The challenge pass did not review this finding."),
-      })),
+      findings,
       use: { mode: "byok", provider, model, outcome: selected.length === 0 ? "ok" : "capped" },
     };
   }
@@ -693,15 +697,6 @@ export async function challengeFindings(
     ? verdictsFromModel(scrubText(content, secret), inputs.map((input) => input.id), model)
     : new Map<string, ChallengeVerdict>();
   const selectedIds = new Set(selected.map((finding) => finding.id));
-  const fallback = uncertainVerdict(model, "The challenge model did not return a usable verdict.");
-  const capped = uncertainVerdict(model, "This finding was past the challenge cap and was not reviewed.");
-  const next = findings.map((finding) => {
-    if (!selectedIds.has(finding.id)) {
-      return { ...finding, challenge: sealVerdict(capped, secret) };
-    }
-    const verdict = verdicts.get(finding.id) ?? fallback;
-    return { ...finding, challenge: sealVerdict(verdict, secret) };
-  });
   const outcome = !posted.ok
     ? posted.failure
     : verdicts.size === 0
@@ -709,6 +704,16 @@ export async function challengeFindings(
       : findings.length > selected.length
         ? "capped"
         : "ok";
+  if (outcome === "rejected" || outcome === "rate-limited" || outcome === "unavailable") {
+    return { findings, use: { mode: "byok", provider, model, outcome } };
+  }
+  const next = findings.map((finding) => {
+    if (!selectedIds.has(finding.id)) {
+      return finding;
+    }
+    const verdict = verdicts.get(finding.id);
+    return verdict ? { ...finding, challenge: sealVerdict(verdict, secret) } : finding;
+  });
   return { findings: next, use: { mode: "byok", provider, model, outcome } };
 }
 
@@ -722,14 +727,9 @@ async function challengeFindingsWithCli(
   const timeoutMs = options.timeoutMs ?? CHALLENGE_CAPS.timeoutMs;
   const maxCalls = options.maxCalls ?? CHALLENGE_CAPS.maxCalls;
   const selected = selectChallengeFindings(findings, maxFindings);
-  const fallback = uncertainVerdict(model, "The challenge model did not return a usable verdict.");
-  const capped = uncertainVerdict(model, "This finding was past the challenge cap and was not reviewed.");
   if (selected.length === 0 || maxCalls < 1) {
     return {
-      findings: findings.map((finding) => ({
-        ...finding,
-        challenge: uncertainVerdict(model, "The challenge pass did not review this finding."),
-      })),
+      findings,
       use: { mode: "cli", provider: "xai", model, outcome: selected.length === 0 ? "ok" : "capped" },
     };
   }
@@ -756,17 +756,21 @@ async function challengeFindingsWithCli(
     ? verdictsFromModel(completed.text, inputs.map((input) => input.id), model, true)
     : new Map<string, ChallengeVerdict>();
   const selectedIds = new Set(selected.map((finding) => finding.id));
-  const next = findings.map((finding) => {
-    if (!selectedIds.has(finding.id)) {
-      return { ...finding, challenge: capped };
-    }
-    return { ...finding, challenge: verdicts.get(finding.id) ?? fallback };
-  });
   const outcome = !completed.ok || verdicts.size === 0
     ? "unavailable"
     : findings.length > selected.length
       ? "capped"
       : "ok";
+  if (outcome === "unavailable") {
+    return { findings, use: { mode: "cli", provider: "xai", model, outcome } };
+  }
+  const next = findings.map((finding) => {
+    if (!selectedIds.has(finding.id)) {
+      return finding;
+    }
+    const verdict = verdicts.get(finding.id);
+    return verdict ? { ...finding, challenge: verdict } : finding;
+  });
   return { findings: next, use: { mode: "cli", provider: "xai", model, outcome } };
 }
 
@@ -854,7 +858,13 @@ export async function generateCandidatePatches(
 }
 
 export function challengeNote(use: ChallengeUse | undefined): string | undefined {
-  if ((use?.mode !== "byok" && use?.mode !== "cli") || use.outcome === "ok") {
+  if (use === undefined) {
+    return undefined;
+  }
+  if (use.mode === "skipped") {
+    return challengeSkippedNote(use.reason);
+  }
+  if (use.outcome === "ok") {
     return undefined;
   }
   if (use.outcome === "rejected") {
@@ -867,4 +877,26 @@ export function challengeNote(use: ChallengeUse | undefined): string | undefined
     return challengeCappedNote();
   }
   return challengeUnavailableNote();
+}
+
+export function challengePassFrom(use: ChallengeUse, fallbackModel: string): {
+  provider: "openai" | "gemini" | "xai";
+  model: string;
+  outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" | "skipped";
+  detail: string;
+} {
+  if (use.mode === "skipped") {
+    return {
+      provider: "xai",
+      model: fallbackModel,
+      outcome: "skipped",
+      detail: challengeSkippedNote(use.reason),
+    };
+  }
+  return {
+    provider: use.provider,
+    model: use.model,
+    outcome: use.outcome,
+    detail: challengeNote(use) ?? `Challenge pass: ${use.model} (${use.outcome}). Original scanner findings stay visible and were not cleared.`,
+  };
 }

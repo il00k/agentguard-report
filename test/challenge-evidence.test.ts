@@ -38,6 +38,7 @@ function trivyFindings(repoDir: string, target: string, vulns: { pkg: string; ve
   assert.ok(raw);
   return normalizeFindings(repoDir, raw).findings.map((pending) => ({
     ...pending,
+        signal: "high-signal",
     explanation: { source: "fallback", impact: pending.message, fix: pending.fixHint },
   }));
 }
@@ -59,6 +60,7 @@ function findingAt(pathName: string, line: number, rule: string): Finding {
       llm: ["LLM03:2025 Supply Chain"],
       mcp: ["MCP04:2025 Software Supply Chain Attacks & Dependency Tampering"],
     },
+        signal: "high-signal",
     explanation: { source: "fallback", impact: "Impact.", fix: "Fix." },
   };
 }

@@ -94,6 +94,7 @@ function sampleReport(message = "eval runs a string"): Report {
           mcp: ["MCP05:2025 Command Injection & Execution"],
         },
         explanation: { source: "fallback", impact: "Impact in src/handler.py at line 4.", fix: "Remove eval." },
+        signal: "high-signal",
       },
     ],
     omittedFindings: 0,

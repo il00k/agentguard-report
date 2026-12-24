@@ -46,7 +46,7 @@ Bandit and gosec fit this shape. They do not need a change to the normalizer, th
 
 ## Add a code rule
 
-Put an original rule in `rules/agentguard.yml`. Give it `agentguard-top10`, `agentguard-llm`, `agentguard-mcp`, and `fix` metadata. Do not copy rules from `semgrep-rules` or `opengrep-rules`.
+Put an original rule under `rules/`. Give it `agentguard-top10`, `signal` (`high-signal` or `audit`), and `fix` metadata. Add `agentguard-llm` and `agentguard-mcp` only when the rule is about AI-agent, LLM, or MCP files or code. Do not copy rules from `semgrep-rules` or `opengrep-rules`.
 
 ## Reports
 

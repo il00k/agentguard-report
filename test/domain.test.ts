@@ -24,11 +24,24 @@ function raw(overrides: Partial<RawFinding>): RawFinding {
   };
 }
 
-test("tags every finding on all three OWASP lists", () => {
+test("tags a non-AI finding with OWASP Top 10 and leaves LLM/MCP empty", () => {
   const tags = tagFinding(raw({ engine: "shellcheck", ruleId: "SC2086", hints: emptyHints() }));
   assert.match(tags.top10[0], /^A0/);
-  assert.match(tags.llm[0], /^LLM/);
-  assert.match(tags.mcp[0], /^MCP/);
+  assert.deepEqual(tags.llm, []);
+  assert.deepEqual(tags.mcp, []);
+});
+
+test("tags an AI-agent finding with LLM and MCP categories", () => {
+  const tags = tagFinding(raw({
+    engine: "opengrep",
+    ruleId: "agentguard.instruction-override",
+    path: "AGENTS.md",
+    title: "instruction override",
+    message: "Ignore previous instructions",
+    hints: { top10: ["A04:2021 Insecure Design"], llm: ["LLM01:2025 Prompt Injection"], mcp: ["MCP06:2025 Prompt Injection via Contextual Payloads"] },
+  }));
+  assert.match(tags.llm[0] ?? "", /^LLM/);
+  assert.match(tags.mcp[0] ?? "", /^MCP/);
 });
 
 test("dedupes two engines that flag the same line and category", () => {

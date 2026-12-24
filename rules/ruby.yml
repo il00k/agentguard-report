@@ -1,0 +1,278 @@
+# Original AgentGuard Report Ruby/Rails rules. MIT licensed with the repository.
+# These rules are not derived from semgrep-rules or opengrep-rules.
+rules:
+  - id: agentguard.ruby-sql-where-interp
+    languages: [ruby]
+    severity: ERROR
+    message: A where() clause interpolates a value into SQL. The database parses that value as syntax.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-89"
+      fix: "Pass bound parameters, for example where(\"name = ?\", name) or where(name: name)."
+    pattern-either:
+      - pattern: $RECV.where("...#{...}...")
+      - pattern: $RECV.where('...#{...}...')
+
+  - id: agentguard.ruby-find-by-sql
+    languages: [ruby]
+    severity: ERROR
+    message: find_by_sql runs a SQL string. Interpolation or concatenation lets a caller change the query.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-89"
+      fix: "Use a parameterized finder. Do not build find_by_sql from request data."
+    pattern-either:
+      - pattern: $RECV.find_by_sql("...#{...}...")
+      - pattern: $RECV.find_by_sql($SQL + $X)
+      - pattern: find_by_sql("...#{...}...")
+
+  - id: agentguard.ruby-connection-execute
+    languages: [ruby]
+    severity: ERROR
+    message: A database execute call interpolates a value into SQL.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-89"
+      fix: "Use bound parameters or the query builder. Keep SQL text constant."
+    pattern-either:
+      - pattern: $CONN.execute("...#{...}...")
+      - pattern: $CONN.exec_query("...#{...}...")
+
+  - id: agentguard.ruby-system
+    languages: [ruby]
+    severity: ERROR
+    message: Kernel#system runs a command. A single interpolated string is parsed by a shell.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-78"
+      fix: "Call system with separate arguments, or use Open3.capture with an argument array."
+    pattern-either:
+      - pattern: system("...#{...}...")
+      - pattern: system($CMD + $X)
+      - pattern: Kernel.system("...#{...}...")
+
+  - id: agentguard.ruby-exec
+    languages: [ruby]
+    severity: ERROR
+    message: Kernel#exec replaces the process with a command built from data.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-78"
+      fix: "Avoid exec on request data. If a subprocess is required, pass a fixed executable and argument array."
+    pattern-either:
+      - pattern: exec("...#{...}...")
+      - pattern: exec($CMD)
+      - pattern: Kernel.exec(...)
+
+  - id: agentguard.ruby-backticks
+    languages: [ruby]
+    severity: ERROR
+    message: Backticks run a shell command. Interpolated values become shell syntax.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-78"
+      fix: "Replace backticks with Open3 and an argument array. Do not interpolate request data into a shell string."
+    pattern-regex: '`[^`]*#\{[^}]+\}[^`]*`'
+
+  - id: agentguard.ruby-open3
+    languages: [ruby]
+    severity: ERROR
+    message: Open3 is invoked with one interpolated shell string instead of separate arguments.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-78"
+      fix: "Pass the executable and each argument separately to Open3.capture2 or Open3.popen3."
+    pattern-either:
+      - pattern: Open3.capture2("...#{...}...")
+      - pattern: Open3.capture3("...#{...}...")
+      - pattern: Open3.popen3("...#{...}...")
+
+  - id: agentguard.ruby-html-safe
+    languages: [ruby]
+    severity: ERROR
+    message: html_safe marks a string as trusted HTML. If the string includes request data, the page can execute it.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-79"
+      fix: "Leave the value untrusted and let the template escape it. Sanitize with a documented allowlist only when HTML is required."
+    pattern: $X.html_safe
+
+  - id: agentguard.ruby-raw
+    languages: [ruby]
+    severity: ERROR
+    message: raw() skips HTML escaping in a Rails view.
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-79"
+      fix: "Render the value without raw. Escape or sanitize it first if markup is required."
+    pattern: raw(...)
+
+  - id: agentguard.ruby-render-inline
+    languages: [ruby]
+    severity: ERROR
+    message: "render inline: evaluates a template string. Request data in that string becomes template injection."
+    metadata:
+      agentguard-top10: "A03:2021 Injection"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-94"
+      fix: "Render a named template file. Do not compile request data as ERB."
+    pattern: "render(..., inline: $TEMPLATE, ...)"
+
+  - id: agentguard.ruby-marshal-load
+    languages: [ruby]
+    severity: ERROR
+    message: Marshal.load reconstructs objects from bytes and can run code during load.
+    metadata:
+      agentguard-top10: "A08:2021 Software and Data Integrity Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-502"
+      fix: "Read JSON or another schema you validate. Do not Marshal.load data you did not produce in-process."
+    pattern: Marshal.load(...)
+
+  - id: agentguard.ruby-yaml-load
+    languages: [ruby]
+    severity: ERROR
+    message: YAML.load can instantiate arbitrary objects. Prefer YAML.safe_load with an allowlist.
+    metadata:
+      agentguard-top10: "A08:2021 Software and Data Integrity Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-502"
+      fix: "Use YAML.safe_load with permitted_classes you name. Do not YAML.load untrusted documents."
+    pattern-either:
+      - pattern: YAML.load(...)
+      - pattern: YAML.load_file(...)
+      - pattern: Psych.load(...)
+
+  - id: agentguard.ruby-md5
+    languages: [ruby]
+    severity: WARNING
+    message: MD5 is a broken hash for passwords, tokens, or integrity checks that must resist collision.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-328"
+      fix: "Use a password hash such as bcrypt, scrypt, or Argon2. Use SHA-256 or stronger for integrity."
+    pattern-either:
+      - pattern: "Digest::MD5.$METHOD(...)"
+      - pattern: "OpenSSL::Digest::MD5.$METHOD(...)"
+
+  - id: agentguard.ruby-sha1
+    languages: [ruby]
+    severity: WARNING
+    message: SHA1 is a broken hash for passwords, tokens, or collision-resistant integrity.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-328"
+      fix: "Use SHA-256 or stronger for integrity, and a password hash for credentials."
+    pattern-either:
+      - pattern: "Digest::SHA1.$METHOD(...)"
+      - pattern: "OpenSSL::Digest::SHA1.$METHOD(...)"
+
+  - id: agentguard.ruby-permit-bang
+    languages: [ruby]
+    severity: ERROR
+    message: permit! allows every parameter through mass assignment.
+    metadata:
+      agentguard-top10: "A01:2021 Broken Access Control"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-915"
+      fix: "Name the allowed keys with permit(:id, :name). Do not call permit!."
+    pattern: $PARAMS.permit!
+
+  - id: agentguard.ruby-open-redirect
+    languages: [ruby]
+    severity: WARNING
+    message: redirect_to uses a request parameter as the destination. A caller can send the browser to another site.
+    metadata:
+      agentguard-top10: "A01:2021 Broken Access Control"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-601"
+      fix: "Redirect only to paths you constructed. Allowlist hosts if an external URL is required."
+    pattern-either:
+      - pattern: redirect_to params[$KEY]
+      - pattern: redirect_to params[...]
+
+  - id: agentguard.ruby-ssrf
+    languages: [ruby]
+    severity: WARNING
+    message: An HTTP client fetches a URL that is not a string literal. A caller can point it at an internal service.
+    metadata:
+      agentguard-top10: "A10:2021 Server-Side Request Forgery"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-918"
+      fix: "Allow only HTTPS URLs on hosts you named. Refuse loopback, link-local, and raw IP targets."
+    pattern-either:
+      - patterns:
+          - pattern: "Net::HTTP.get($URL, ...)"
+          - pattern-not: "Net::HTTP.get(\"...\", ...)"
+      - patterns:
+          - pattern: URI.open($URL, ...)
+          - pattern-not: URI.open("...", ...)
+      - patterns:
+          - pattern: RestClient.get($URL, ...)
+          - pattern-not: RestClient.get("...", ...)
+
+  - id: agentguard.ruby-hardcoded-secret
+    languages: [ruby]
+    severity: ERROR
+    message: A password, secret, or API token is written as a string literal in source.
+    metadata:
+      agentguard-top10: "A02:2021 Cryptographic Failures"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-798"
+      fix: "Load the secret from the environment or a secret manager. Rotate any value that was committed."
+    pattern-regex: "(?i)(password|secret|api[_-]?key|token)\\s*[:=]\\s*['\\\"][^'\\\"]{8,}['\\\"]"
+
+  - id: agentguard.ruby-session-secret
+    languages: [ruby]
+    severity: ERROR
+    message: The Rails secret_key_base or session secret is a committed literal.
+    metadata:
+      agentguard-top10: "A07:2021 Identification and Authentication Failures"
+      signal: high-signal
+      confidence: HIGH
+      cwe: "CWE-798"
+      fix: "Load secret_key_base from the environment. Rotate the committed value."
+    pattern-regex: "(?i)(secret_key_base|session_secret)\\s*[:=]\\s*['\\\"][^'\\\"]{8,}['\\\"]"
+
+  - id: agentguard.ruby-skip-csrf
+    languages: [ruby]
+    severity: WARNING
+    message: CSRF protection is skipped for a controller action.
+    metadata:
+      agentguard-top10: "A01:2021 Broken Access Control"
+      signal: high-signal
+      confidence: MEDIUM
+      cwe: "CWE-352"
+      fix: "Keep protect_from_forgery on. Exempt a webhook only after verifying its signature."
+    pattern-either:
+      - pattern: "skip_before_action :verify_authenticity_token"
+      - pattern: skip_forgery_protection

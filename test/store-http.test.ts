@@ -50,6 +50,7 @@ function sampleReport(): Report {
           mcp: ["MCP05:2025 Command Injection & Execution"],
         },
         explanation: { source: "fallback", impact: "Impact in src/handler.py at line 4.", fix: "Remove eval." },
+        signal: "high-signal",
       },
     ],
     omittedFindings: 0,
@@ -762,7 +763,7 @@ test("health reports hosted Auto defaults and a seeded synthetic sample", { time
     };
     assert.equal(body.demoEnabled, true);
     assert.equal(body.selfHosted, false);
-    assert.equal(body.models?.grok, "grok-4-fast");
+    assert.equal(body.models?.grok, "grok-4.7");
     assert.equal(body.models?.challengeProvider, "xai");
     assert.deepEqual(body.grokCli, { enabled: false });
     const sample = await fetch(`http://127.0.0.1:${String(port)}/api/reports/${SAMPLE_REPORT_ID}`);

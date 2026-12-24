@@ -41,6 +41,7 @@ function finding(id = "one"): Finding {
       mcp: ["MCP05:2025 Command Injection & Execution"],
     },
     explanation: { source: "fallback", impact: "Impact in src/handler.py at line 4.", fix: "Remove eval." },
+        signal: "high-signal",
   };
 }
 
@@ -141,12 +142,12 @@ test("OpenAI and Gemini challenge requests carry no tools", async () => {
   };
   const openai = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "openai" });
   const gemini = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "gemini" });
-  const xai = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "xai", model: "grok-4-fast" });
+  const xai = await challengeFindings([finding()], fetchImpl, { apiKey: KEY, provider: "xai", model: "grok-4.7" });
   assert.equal(seen.length, 3);
   assert.equal(seen[0]?.url, "https://api.openai.com/v1/chat/completions");
   assert.match(seen[1]?.url ?? "", /gemini-4-neon:generateContent/);
   assert.equal(seen[2]?.url, "https://api.x.ai/v1/chat/completions");
-  assert.equal((seen[2]?.body as { model?: string } | undefined)?.model, "grok-4-fast");
+  assert.equal((seen[2]?.body as { model?: string } | undefined)?.model, "grok-4.7");
   assert.equal(xai.findings[0]?.challenge?.verdict, "likely_false_positive");
   assert.equal(payloadHasTools(seen[0]?.body), false);
   assert.equal(payloadHasTools(seen[1]?.body), false);
@@ -172,19 +173,19 @@ test("a likely_false_positive verdict never drops the original finding", async (
   assert.equal(outcome.findings[0]?.challenge?.verdict, "likely_false_positive");
 });
 
-test("malformed model output falls back to uncertain and keeps the finding", async () => {
+test("malformed model output keeps the finding and does not stamp every card uncertain", async () => {
   const outcome = await challengeFindings([finding()], async () => {
     return Response.json({ choices: [{ message: { content: "{\"verdict\":\"hide\"}" } }] });
   }, { apiKey: KEY });
   assert.equal(outcome.findings.length, 1);
-  assert.equal(outcome.findings[0]?.challenge?.verdict, "uncertain");
+  assert.equal(outcome.findings[0]?.challenge, undefined);
   assert.equal(outcome.use.mode, "byok");
   if (outcome.use.mode === "byok") {
     assert.equal(outcome.use.outcome, "unavailable");
   }
 });
 
-test("findings past the challenge cap stay visible with an uncertain verdict", async () => {
+test("findings past the challenge cap stay visible without a repeated uncertain verdict", async () => {
   const findings = Array.from({ length: 10 }, (_item, index) => finding(`f${String(index)}`));
   const outcome = await challengeFindings(findings, async () => {
     return Response.json({
@@ -206,10 +207,20 @@ test("findings past the challenge cap stay visible with an uncertain verdict", a
   }, { apiKey: KEY, maxFindings: 8 });
   assert.equal(outcome.findings.length, 10);
   assert.equal(outcome.findings.filter((item) => item.challenge?.verdict === "confirmed").length, 8);
-  assert.equal(outcome.findings.filter((item) => item.challenge?.rationale.includes("challenge cap")).length, 2);
+  assert.equal(outcome.findings.filter((item) => item.challenge === undefined).length, 2);
   if (outcome.use.mode === "byok") {
     assert.equal(outcome.use.outcome, "capped");
   }
+});
+
+test("a retired grok-4-fast challenge model remaps to the current Auto default", async () => {
+  const seen: string[] = [];
+  await challengeFindings([finding()], async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { model?: string };
+    seen.push(body.model ?? "");
+    return Response.json({ choices: [{ message: { content: verdictPayload("one") } }] });
+  }, { apiKey: KEY, provider: "xai", model: "grok-4-fast" });
+  assert.deepEqual(seen, ["grok-4.7"]);
 });
 
 test("a full challenge budget takes Opengrep first and still reaches every other engine", () => {
@@ -264,8 +275,11 @@ test("the challenge request carries the prioritized findings and caps the rest",
     return Response.json({ choices: [{ message: { content: "{\"verdicts\":[]}" } }] });
   }, { apiKey: KEY, maxFindings: 4 });
   assert.deepEqual([...sentIds].sort(), ["code0", "code1", "trivy0", "zizmor0"]);
-  const capped = outcome.findings.filter((item) => item.challenge?.rationale.includes("challenge cap"));
-  assert.equal(capped.length, findings.length - 4);
+  assert.equal(outcome.findings.length, findings.length);
+  assert.equal(outcome.findings.every((item) => item.challenge === undefined), true);
+  if (outcome.use.mode === "byok") {
+    assert.equal(outcome.use.outcome, "unavailable");
+  }
 });
 
 test("the challenge system prompt guards deterministic workflow rules and lockfile CVEs", async () => {
@@ -305,7 +319,7 @@ test("a rejected challenge key leaves findings visible", async () => {
     apiKey: KEY,
   });
   assert.equal(outcome.findings.length, 1);
-  assert.equal(outcome.findings[0]?.challenge?.verdict, "uncertain");
+  assert.equal(outcome.findings[0]?.challenge, undefined);
   assert.equal(JSON.stringify(outcome).includes(KEY), false);
   if (outcome.use.mode === "byok") {
     assert.equal(outcome.use.outcome, "rejected");

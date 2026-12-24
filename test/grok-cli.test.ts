@@ -68,6 +68,7 @@ function finding(): Finding {
       mcp: ["MCP05:2025 Command Injection & Execution"],
     },
     explanation: { source: "fallback", impact: "Impact in src/handler.py at line 4.", fix: "Remove eval." },
+        signal: "high-signal",
   };
 }
 
@@ -307,7 +308,7 @@ test("CLI challenge keeps findings and falls back to uncertain on malformed outp
         confidence: "high",
         evidence: [{ path: "src/handler.py", line: 4, quote: "eval(user_code)" }],
         rationale: "Reachable sink.",
-        model: "grok-4-fast",
+        model: "grok-4.7",
       }],
     }), seen),
   });
@@ -324,8 +325,11 @@ test("CLI challenge keeps findings and falls back to uncertain on malformed outp
     env: LOCAL_ENV,
     grokCli: mockClient("definitely not json"),
   });
-  assert.equal(malformed.findings[0]?.challenge?.verdict, "uncertain");
+  assert.equal(malformed.findings[0]?.challenge, undefined);
   assert.equal(malformed.findings[0]?.id, "one");
+  if (malformed.use.mode === "cli") {
+    assert.equal(malformed.use.outcome, "unavailable");
+  }
 
   const unlabeled = await challengeFindings([finding()], async () => {
     throw new Error("paid API should not be called");
@@ -339,13 +343,13 @@ test("CLI challenge keeps findings and falls back to uncertain on malformed outp
         confidence: "high",
         evidence: [{ path: "src/handler.py", line: 4, quote: "eval(user_code)" }],
         rationale: "Reachable sink.",
-        model: "grok-4-fast",
+        model: "grok-4.7",
       }],
     })),
   });
   assert.equal(unlabeled.use.mode, "cli");
   if (unlabeled.use.mode === "cli") {
-    assert.equal(unlabeled.use.model, "grok-4-fast");
+    assert.equal(unlabeled.use.model, "grok-4.7");
   }
 });
 

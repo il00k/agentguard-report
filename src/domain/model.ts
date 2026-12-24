@@ -59,9 +59,16 @@ export type EngineStatus = {
 
 export type OwaspTags = {
   top10: [string, ...string[]];
-  llm: [string, ...string[]];
-  mcp: [string, ...string[]];
+  llm: string[];
+  mcp: string[];
 };
+
+export const SIGNAL_TIERS = ["high-signal", "audit"] as const;
+export type SignalTier = (typeof SIGNAL_TIERS)[number];
+
+export function isSignalTier(value: string): value is SignalTier {
+  return (SIGNAL_TIERS as readonly string[]).includes(value);
+}
 
 export type ReportSource =
   | { kind: "github"; url: string; owner: string; repo: string }
@@ -98,6 +105,16 @@ export type DependencyRef = {
   version: string;
 };
 
+export type GroupedCve = {
+  id: string;
+  packageName: string;
+  version: string;
+  severity: Severity;
+  title: string;
+  description: string;
+  fixHint: string;
+};
+
 export type Finding = {
   id: string;
   engines: EngineId[];
@@ -111,7 +128,10 @@ export type Finding = {
   snippet: string;
   owasp: OwaspTags;
   explanation: Explanation;
+  signal: SignalTier;
   dependencyRefs?: DependencyRef[];
+  groupedCves?: GroupedCve[];
+  cveCount?: number;
   challenge?: ChallengeVerdict;
   candidatePatch?: CandidatePatch;
 };
@@ -119,7 +139,14 @@ export type Finding = {
 export type ChallengePass = {
   provider: "openai" | "gemini" | "xai";
   model: string;
-  outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped";
+  outcome: "ok" | "rejected" | "rate-limited" | "unavailable" | "capped" | "skipped";
+  detail: string;
+};
+
+export type AiConfigStatus = {
+  found: boolean;
+  files: string[];
+  statusLine: string;
 };
 
 export type RiskLabel = "critical" | "high" | "medium" | "low" | "clean";
@@ -141,6 +168,7 @@ export type Report = {
   findings: Finding[];
   omittedFindings: number;
   challenge?: ChallengePass;
+  aiConfig?: AiConfigStatus;
   remediationTarget?: "claude-opus-5-5" | "codex";
 };
 
@@ -158,12 +186,16 @@ export type RawFinding = {
     top10: string[];
     llm: string[];
     mcp: string[];
+    signal?: SignalTier;
   };
+  cve?: GroupedCve;
 };
 
 export function emptyHints(): RawFinding["hints"] {
   return { top10: [], llm: [], mcp: [] };
 }
+
+export const NO_AI_CONFIG_LINE = "No AI-agent config files found";
 
 export function higherSeverity(left: Severity, right: Severity): Severity {
   return SEVERITY_RANK[left] >= SEVERITY_RANK[right] ? left : right;
