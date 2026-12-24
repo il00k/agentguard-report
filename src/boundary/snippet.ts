@@ -78,5 +78,8 @@ export function readSnippet(repoDir: string, repoPath: string, startLine: number
   const from = Math.max(1, start - 2);
   const to = Math.min(lines.length, Math.max(end + 2, from + MAX_LINES - 1));
   const slice = lines.slice(from - 1, Math.min(to, from - 1 + MAX_LINES));
+  // The file was already redacted with full quote context. A second pass still
+  // masks secrets left by clipping, and continued SQL stays visible because the
+  // continuation quote is followed by concatenation.
   return redactText(slice.map((line, index) => numberedLine(from + index, line)).join("\n"));
 }

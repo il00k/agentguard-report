@@ -28,12 +28,22 @@ function isIdentPart(code: number): boolean {
   return isIdentStart(code) || (code >= 48 && code <= 57);
 }
 
+function isStringPrefix(source: string, quoteAt: number): boolean {
+  let start = quoteAt;
+  while (start > 0 && quoteAt - start < 2 && /[bBfFrRuU]/.test(source[start - 1] ?? "")) {
+    start -= 1;
+  }
+  if (start === quoteAt || quoteAt - start > 2) {
+    return false;
+  }
+  return start === 0 || !isIdentPart(source.charCodeAt(start - 1));
+}
+
 function scanQuotes(source: string): QuoteScan {
   const closesDouble = new Uint8Array(source.length);
   const closesSingle = new Uint8Array(source.length);
   const fstring = new Uint8Array(source.length);
-  let inDouble = false;
-  let inSingle = false;
+  let mode: "code" | "double" | "single" | "tripleDouble" | "tripleSingle" | "tick" = "code";
   let inComment = false;
   let escape = false;
   let lineHasF = 0;
@@ -41,8 +51,11 @@ function scanQuotes(source: string): QuoteScan {
     const code = source.charCodeAt(index);
     if (code === 10) {
       inComment = false;
-      escape = false;
       lineHasF = 0;
+      if (!escape && (mode === "double" || mode === "single")) {
+        mode = "code";
+      }
+      escape = false;
       continue;
     }
     fstring[index] = lineHasF;
@@ -53,17 +66,39 @@ function scanQuotes(source: string): QuoteScan {
       escape = false;
       continue;
     }
-    if (inDouble || inSingle) {
+    if (mode === "tripleDouble" || mode === "tripleSingle") {
+      const quote = mode === "tripleDouble" ? 34 : 39;
       if (code === 92) {
         escape = true;
         continue;
       }
-      if (inDouble && code === 34) {
+      if (code === quote && source.charCodeAt(index + 1) === quote && source.charCodeAt(index + 2) === quote) {
+        index += 2;
+        mode = "code";
+      }
+      continue;
+    }
+    if (mode === "tick") {
+      if (code === 92) {
+        escape = true;
+        continue;
+      }
+      if (code === 96) {
+        mode = "code";
+      }
+      continue;
+    }
+    if (mode === "double" || mode === "single") {
+      if (code === 92) {
+        escape = true;
+        continue;
+      }
+      if (mode === "double" && code === 34) {
         closesDouble[index] = 1;
-        inDouble = false;
-      } else if (inSingle && code === 39) {
+        mode = "code";
+      } else if (mode === "single" && code === 39) {
         closesSingle[index] = 1;
-        inSingle = false;
+        mode = "code";
       }
       continue;
     }
@@ -80,10 +115,20 @@ function scanQuotes(source: string): QuoteScan {
     if ((code === 102 || code === 70) && (source[index + 1] === "r" || source[index + 1] === "R") && (source[index + 2] === "\"" || source[index + 2] === "'")) {
       lineHasF = 1;
     }
-    if (code === 34) {
-      inDouble = true;
-    } else if (code === 39 && (index === 0 || !isIdentPart(source.charCodeAt(index - 1)))) {
-      inSingle = true;
+    if (code === 96) {
+      mode = "tick";
+      continue;
+    }
+    if (code === 34 || code === 39) {
+      const quote = code === 34 ? "\"" : "'";
+      if (source[index + 1] === quote && source[index + 2] === quote) {
+        mode = code === 34 ? "tripleDouble" : "tripleSingle";
+        index += 2;
+        continue;
+      }
+      if (code === 34 || index === 0 || !isIdentPart(source.charCodeAt(index - 1)) || isStringPrefix(source, index)) {
+        mode = code === 34 ? "double" : "single";
+      }
     }
   }
   return { closesDouble, closesSingle, fstring };
@@ -185,6 +230,9 @@ function quotedLooksDynamic(value: string, quote: string, fstring: boolean): boo
   if (fstring && braceExpressionEnd(value, true)) {
     return true;
   }
+  if (/^\s*\+\s*(?:\(|[A-Za-z_$][\w$]*(?:\.|\[|\())/.test(value)) {
+    return true;
+  }
   const other = quote === "\"" ? "'" : "\"";
   return new RegExp(`^\\${other}\\s*\\+`).test(value) || new RegExp(`\\+\\s*\\${other}$`).test(value);
 }
@@ -258,25 +306,22 @@ export function redactText(value: string): string {
 }
 
 export function redactPreservingLines(text: string): string {
-  const scan = scanQuotes(text);
+  const original = text.split(/\r?\n/);
+  const lines = original.map((line) => redactPatterns(line));
+  const scan = scanQuotes(lines.join("\n"));
   let insideKey = false;
   let base = 0;
-  return text.split(/\r?\n/).map((line) => {
-    const redacted = redactAssignments(redactQuoted(redactPatterns(line), scan, base));
-    base += line.length;
-    if (text.charCodeAt(base) === 13) {
-      base += 1;
-    }
-    if (text.charCodeAt(base) === 10) {
-      base += 1;
-    }
-    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(line)) {
+  return lines.map((line, index) => {
+    const redacted = redactAssignments(redactQuoted(line, scan, base));
+    base += line.length + 1;
+    const source = original[index] ?? line;
+    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(source)) {
       insideKey = true;
     }
     if (!insideKey) {
       return redacted;
     }
-    if (/-----END [A-Z ]*PRIVATE KEY-----/.test(line)) {
+    if (/-----END [A-Z ]*PRIVATE KEY-----/.test(source)) {
       insideKey = false;
     }
     return "[redacted]";

@@ -216,5 +216,7 @@ export function readChallengeEvidence(repoDir: string, target: EvidenceTarget): 
     return redactText(renderLines(lines, whole));
   }
   const ranges = kind === "dependency" ? dependencyRanges(lines, target) : workflowRanges(lines, target);
+  // Lines are already redacted from the full file. Re-redacting a window must
+  // keep SQL continuation visible when the opening quote is outside the slice.
   return redactText(renderLines(lines, pickLines(lines, ranges)));
 }

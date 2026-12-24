@@ -221,6 +221,26 @@ test("redaction keeps quote context, interpolation, and linear scans", () => {
   assert.ok(elapsed < 1000, `redactText took ${String(elapsed)} ms`);
 });
 
+test("redaction handles triple quotes, prefixes, and continued lines", () => {
+  const hidden = [
+    `"""\npassword = "supersecret"\n"""`,
+    `x = b'ok!'\npassword = 'supersecret'`,
+    `x = r'raw!'\npassword = 'supersecret'`,
+    `note = "unterminated\npassword = "supersecret"`,
+  ];
+  for (const sample of hidden) {
+    const once = redactText(sample);
+    assert.equal(once.includes("supersecret"), false, sample);
+    assert.match(once, /\[redacted\]/);
+  }
+  const aws = `note = "hello world"; key = AKIAIOSFODNN7EXAMPLE; password = "supersecret"`;
+  assert.equal(redactPreservingLines(aws).includes("supersecret"), false);
+  const continued = `WHERE password = " + req.body.password + " AND x=1"`;
+  assert.equal(redactText(continued), continued);
+  const full = `query = "SELECT * FROM users\nWHERE password = " + req.body.password + " AND x=1"`;
+  assert.equal(redactPreservingLines(full), full);
+});
+
 test("redaction uses quote context instead of plus heuristics", () => {
   const hidden = [
     `password = "+supersecret"`,
