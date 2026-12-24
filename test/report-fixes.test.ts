@@ -79,7 +79,11 @@ test("a repository without AI-agent files reports that status and keeps LLM/MCP 
     }
     assert.equal(report.challenge?.outcome, "skipped");
     assert.match(report.challenge?.detail ?? "", /did not run/);
-    assert.match(report.challenge?.detail ?? "", /not verified or cleared/);
+    if (report.findings.length === 0) {
+      assert.match(report.challenge?.detail ?? "", /not an all-clear/);
+    } else {
+      assert.match(report.challenge?.detail ?? "", /not verified or cleared/);
+    }
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
