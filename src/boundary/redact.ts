@@ -52,9 +52,6 @@ function scanQuotes(source: string): QuoteScan {
     if (code === 10) {
       inComment = false;
       lineHasF = 0;
-      if (!escape && (mode === "double" || mode === "single")) {
-        mode = "code";
-      }
       escape = false;
       continue;
     }
@@ -230,10 +227,6 @@ function quotedLooksDynamic(value: string, quote: string, fstring: boolean): boo
   if (fstring && braceExpressionEnd(value, true)) {
     return true;
   }
-  const continued = value.trim();
-  if (/^\s+\+/.test(value) || (continued.startsWith("+") && continued.endsWith("+") && continued.length > 2)) {
-    return true;
-  }
   const other = quote === "\"" ? "'" : "\"";
   return new RegExp(`^\\${other}\\s*\\+`).test(value) || new RegExp(`\\+\\s*\\${other}$`).test(value);
 }
@@ -265,6 +258,9 @@ function redactQuoted(value: string, scan: QuoteScan, base: number): string {
     const quoteAt = base + offset + prefix.length;
     const closes = quote === "\"" ? scan.closesDouble[quoteAt] : scan.closesSingle[quoteAt];
     if (closes === 1) {
+      if (/^[A-Za-z0-9_]{8,}$/.test(inner)) {
+        return `${prefix}${quote}[redacted]${quote}`;
+      }
       return full;
     }
     if (inner === "[redacted]" || quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {

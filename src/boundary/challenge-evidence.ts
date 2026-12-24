@@ -1,5 +1,4 @@
 import path from "node:path";
-import { redactText } from "./redact.ts";
 import { numberedLine, readRepoText, readSnippet } from "./snippet.ts";
 
 type EvidenceTarget = {
@@ -213,8 +212,8 @@ export function readChallengeEvidence(repoDir: string, target: EvidenceTarget): 
   const lines = file.text.split(/\r?\n/);
   const whole = pickLines(lines, [{ from: 1, to: lines.length }]);
   if (whole.size === lines.length) {
-    return redactText(renderLines(lines, whole));
+    return renderLines(lines, whole);
   }
   const ranges = kind === "dependency" ? dependencyRanges(lines, target) : workflowRanges(lines, target);
-  return redactText(renderLines(lines, pickLines(lines, ranges)));
+  return renderLines(lines, pickLines(lines, ranges));
 }

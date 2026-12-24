@@ -43,11 +43,11 @@ test("a snippet keeps bare SQL concatenation when the opening quote is outside t
     `query = "SELECT * FROM users`,
     "  FROM accounts",
     "  JOIN roles",
-    `WHERE password = " + password + " AND x=1"`,
+    `WHERE password = "+req.body["password"]+" AND x=1"`,
     "",
   ].join("\n"));
   const snippet = readSnippet(dir, "app.js", 4, 4);
-  assert.match(snippet, /WHERE password = " \+ password \+ " AND x=1"/);
+  assert.match(snippet, /WHERE password = "\+req\.body\["password"\]\+" AND x=1"/);
   assert.doesNotMatch(snippet, /\[redacted\]/);
   const evidence = readChallengeEvidence(dir, {
     path: "app.js",
@@ -56,7 +56,7 @@ test("a snippet keeps bare SQL concatenation when the opening quote is outside t
     title: "sql",
     message: "concat",
   });
-  assert.match(evidence, /WHERE password = " \+ password \+ " AND x=1"/);
+  assert.match(evidence, /WHERE password = "\+req\.body\["password"\]\+" AND x=1"/);
   assert.doesNotMatch(evidence, /\[redacted\]/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
