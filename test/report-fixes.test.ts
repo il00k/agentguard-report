@@ -397,6 +397,41 @@ test("original Opengrep rules flag planted Ruby, JavaScript, Python, and Go sink
   }
 });
 
+test("severity label colors meet 4.5:1 contrast", () => {
+  const css = fs.readFileSync(path.join(root, "web", "styles.css"), "utf8");
+  const pdf = fs.readFileSync(path.join(root, "src", "domain", "pdf-export.ts"), "utf8");
+  const web = ["--critical", "--high", "--medium", "--low"].map((name) => {
+    const match = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`).exec(css);
+    assert.ok(match?.[1], name);
+    return match[1];
+  });
+  const pdfColors = [...pdf.matchAll(/^\s+(critical|high|medium|low|info): "(#[0-9a-fA-F]{6})"/gm)].map((match) => match[2] ?? "");
+  assert.equal(pdfColors.length, 5);
+  for (const color of web) {
+    assert.ok(contrast(color, "#ffffff") >= 4.5, color);
+    assert.ok(contrast(color, "#f8fafc") >= 4.5, color);
+  }
+  for (const color of pdfColors) {
+    assert.ok(contrast(color, "#ffffff") >= 4.5, color);
+  }
+});
+
+function contrast(foreground: string, background: string): number {
+  const left = luminance(foreground);
+  const right = luminance(background);
+  const lighter = Math.max(left, right);
+  const darker = Math.min(left, right);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function luminance(hex: string): number {
+  const channels = [1, 3, 5].map((index) => {
+    const value = Number.parseInt(hex.slice(index, index + 2), 16) / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * (channels[0] ?? 0) + 0.7152 * (channels[1] ?? 0) + 0.0722 * (channels[2] ?? 0);
+}
+
 test("rules stay original MIT YAML and do not vendor third-party rule packs", () => {
   const rulesDir = path.join(root, "rules");
   const files = fs.readdirSync(rulesDir).filter((name) => name.endsWith(".yml"));

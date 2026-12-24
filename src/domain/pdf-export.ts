@@ -60,7 +60,7 @@ const PAPER = "#f8fafc";
 
 const SEVERITY_COLOR: Record<Severity, string> = {
   critical: "#dc2626",
-  high: "#d97706",
+  high: "#b45309",
   medium: "#2563eb",
   low: "#475569",
   info: "#64748b",
