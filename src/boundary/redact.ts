@@ -282,13 +282,14 @@ function unquotedLooksLikeCode(value: string, prefix: string): boolean {
   return CODE_ROOT.test(value) || /^[A-Za-z_][\w.]*\[[^\]]+\]/.test(value) || /^[A-Za-z_][\w.]*\(/.test(value);
 }
 
-function redactQuoted(value: string, scan: QuoteScan, base: number): string {
+function redactQuoted(value: string, scan: QuoteScan, base: number, source: string): string {
   return value.replace(QUOTED, (full, prefix: string, quote: string, inner: string, offset: number) => {
     const quoteAt = base + offset + prefix.length;
     const closes = quote === "\"" ? scan.closesDouble[quoteAt] : scan.closesSingle[quoteAt];
     if (closes === 1) {
       const continuedClose = quote === "\"" ? scan.continuedDouble[quoteAt] : scan.continuedSingle[quoteAt];
-      const continuedConcat = /^\s*\+/.test(inner) && (/\+\s*$/.test(inner) || /[[(.]$/.test(inner.trim()));
+      const rest = source.slice(base + offset + full.length);
+      const continuedConcat = /^\s*\+/.test(inner) && (/\+\s*$/.test(inner) || (rest.length > 0 && /[,[(.]$/.test(inner.trim())));
       if (continuedClose === 1 && inner !== "[redacted]" && !continuedConcat && !quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
         return `${prefix}${quote}[redacted]${quote}`;
       }
@@ -330,7 +331,7 @@ function redactPatterns(value: string): string {
 
 export function redactText(value: string): string {
   const next = redactPatterns(value);
-  return redactAssignments(redactQuoted(next, scanQuotes(next), 0));
+  return redactAssignments(redactQuoted(next, scanQuotes(next), 0, next));
 }
 
 export function redactPreservingLines(text: string): string {
@@ -341,7 +342,7 @@ export function redactPreservingLines(text: string): string {
   let insideKey = false;
   let base = 0;
   return lines.map((line, index) => {
-    const redacted = redactAssignments(redactQuoted(line, scan, base));
+    const redacted = redactAssignments(redactQuoted(line, scan, base, joined));
     base += line.length + 1;
     const source = original[index] ?? line;
     if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(source)) {
