@@ -324,20 +324,48 @@ function continuedConcatKind(inner: string): "expression" | "compactIdent" | "li
   return "literal";
 }
 
+function findSqlWord(text: string, word: string, limit: number): number {
+  const lower = text.toLowerCase();
+  const needle = word.toLowerCase();
+  let from = 0;
+  while (from < limit) {
+    const at = lower.indexOf(needle, from);
+    if (at < 0 || at >= limit) {
+      return -1;
+    }
+    const end = at + needle.length;
+    const beforeOk = at === 0 || !isIdentPart(text.charCodeAt(at - 1));
+    const afterOk = end >= text.length || !isIdentPart(text.charCodeAt(end));
+    if (beforeOk && afterOk && end <= limit) {
+      return at;
+    }
+    from = at + 1;
+  }
+  return -1;
+}
+
 function continuedStringLooksLikeSql(source: string, scan: QuoteScan, quoteAt: number, quote: string): boolean {
   const openAt = quote === "\"" ? scan.openDouble[quoteAt] : scan.openSingle[quoteAt];
   if (openAt === undefined || openAt < 0) {
     return false;
   }
   const before = source.slice(openAt + 1, quoteAt);
-  const comparison = /(?:WHERE|AND|OR|HAVING|ON|SET)\s+[`"[]?[\w.]+[`"\]]?\s*=\s*$/i.exec(before);
+  const comparison = /(?:^|[^A-Za-z0-9_])(?:WHERE|AND|OR|HAVING|ON|SET)\s+[`"[]?[\w.]+[`"\]]?\s*=\s*$/i.exec(before);
   if (!comparison) {
     return false;
   }
-  const lineStart = before.lastIndexOf("\n", comparison.index - 1) + 1;
-  const atLineStart = before.slice(lineStart, comparison.index).trim() === "";
-  const strongSql = /\bSELECT\b[\s\S]*\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\b[\s\S]*\bSET\b|\bDELETE\s+FROM\b/i.test(before);
-  return atLineStart || strongSql;
+  const selectAt = findSqlWord(before, "select", before.length);
+  const fromAt = findSqlWord(before, "from", before.length);
+  const updateAt = findSqlWord(before, "update", before.length);
+  const setAt = findSqlWord(before, "set", before.length);
+  const strongSql = (selectAt >= 0 && fromAt > selectAt)
+    || findSqlWord(before, "insert", before.length) >= 0 && findSqlWord(before, "into", before.length) >= 0
+    || (updateAt >= 0 && setAt > updateAt)
+    || findSqlWord(before, "delete", before.length) >= 0 && fromAt >= 0;
+  if (strongSql || /^\s*(?:WHERE|AND|OR|HAVING|ON|SET)\b/i.test(before)) {
+    return true;
+  }
+  return /(?:^|[^A-Za-z0-9_])(?:WHERE|AND|OR|HAVING|ON|SET)\s+[`"[]?[\w.]+[`"\]]?\s*=/i.test(before.slice(0, comparison.index));
 }
 
 function quotedLooksDynamic(value: string, quote: string, fstring: boolean): boolean {

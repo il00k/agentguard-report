@@ -302,6 +302,21 @@ test("redaction handles triple quotes, prefixes, and continued lines", () => {
   const midQuery = `clause = " AND\npassword = " + password + " AND x=1"`;
   assert.equal(redactText(midQuery), midQuery);
   assert.equal(redactPreservingLines(midQuery), midQuery);
+  const suffixSecret = `note = "SELECT * FROM users brand\npassword = " + CorrectHorse + "\nother = "ok"`;
+  assert.equal(redactText(suffixSecret).includes("CorrectHorse"), false);
+  const proseAnd = `note = "hello\nand password = " + CorrectHorse + "\nother = "ok"`;
+  assert.equal(redactText(proseAnd).includes("CorrectHorse"), false);
+  const proseWhere = `note = "hello\nwhere password = " + CorrectHorse + "\nother = "ok"`;
+  assert.equal(redactText(proseWhere).includes("CorrectHorse"), false);
+  const midFragment = `clause = " AND active = 1 AND\npassword = " + password + " AND x=1"`;
+  assert.equal(redactText(midFragment), midFragment);
+  assert.equal(redactPreservingLines(midFragment), midFragment);
+  const selectBomb = `note = "${"SELECT ".repeat(20_000)}\nWHERE password = " + password + "\n"`;
+  const bombStarted = Date.now();
+  const bombOut = redactText(selectBomb);
+  const bombElapsed = Date.now() - bombStarted;
+  assert.equal(bombOut.includes("+ password +"), false);
+  assert.ok(bombElapsed < 1000, `redactText took ${String(bombElapsed)} ms`);
 });
 
 test("redaction uses quote context instead of plus heuristics", () => {
