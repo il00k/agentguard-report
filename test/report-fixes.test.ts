@@ -139,6 +139,90 @@ test("grouped lockfile CVEs keep an exact count and never mix package fields", (
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("low docker findings stay audit and high docker findings stay high-signal", () => {
+  assert.equal(signalOf(raw({
+    engine: "trivy",
+    ruleId: "DS-0005",
+    title: "command",
+    message: "Specify at least 1 argument for CMD or ENTRYPOINT command",
+    severity: "low",
+    hints: emptyHints(),
+  })), "audit");
+  assert.equal(signalOf(raw({
+    engine: "trivy",
+    ruleId: "DS-0026",
+    title: "healthcheck",
+    message: "Add HEALTHCHECK",
+    severity: "low",
+    hints: emptyHints(),
+  })), "audit");
+  assert.equal(signalOf(raw({
+    engine: "trivy",
+    ruleId: "DS-0002",
+    title: "root",
+    message: "Specify a non-root user",
+    severity: "high",
+    hints: emptyHints(),
+  })), "high-signal");
+});
+
+test("actionlint untrusted input and credentials stay high-signal", () => {
+  assert.equal(signalOf(raw({
+    engine: "actionlint",
+    ruleId: "expression",
+    title: "untrusted",
+    message: "potentially untrusted input is used",
+    severity: "medium",
+    hints: emptyHints(),
+  })), "high-signal");
+  assert.equal(signalOf(raw({
+    engine: "actionlint",
+    ruleId: "actionlint/credentials",
+    title: "credentials",
+    message: "credentials are passed to a workflow",
+    severity: "medium",
+    hints: emptyHints(),
+  })), "high-signal");
+  assert.equal(signalOf(raw({
+    engine: "actionlint",
+    ruleId: "expression",
+    title: "undefined variable",
+    message: "undefined variable \"foo\"",
+    severity: "medium",
+    hints: emptyHints(),
+  })), "audit");
+});
+
+test("the finding cap keeps a high severity audit finding over low high-signal noise", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-cap-"));
+  fs.writeFileSync(path.join(dir, "app.js"), "eval(user)\n");
+  const noise = Array.from({ length: 400 }, (_item, index) => raw({
+    engine: "opengrep",
+    ruleId: "custom-noise",
+    title: "noise",
+    message: "low noise",
+    severity: "low",
+    path: "app.js",
+    startLine: index + 1,
+    hints: { top10: [], llm: [], mcp: [], signal: "high-signal" },
+  }));
+  const { findings, omittedFindings } = normalizeFindings(dir, [
+    ...noise,
+    raw({
+      engine: "zizmor",
+      ruleId: "zizmor/unpinned-uses",
+      title: "unpinned",
+      message: "A workflow uses a mutable tag.",
+      severity: "high",
+      path: ".github/workflows/ci.yml",
+      hints: { top10: [], llm: [], mcp: [], signal: "audit" },
+    }),
+  ]);
+  assert.equal(omittedFindings, 1);
+  assert.equal(findings.some((finding) => finding.rules.includes("zizmor/unpinned-uses") && finding.severity === "high"), true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("high-signal vulnerabilities stay separate from audit hints", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-signal-"));
   fs.writeFileSync(path.join(dir, "app.js"), "eval(user)\n");

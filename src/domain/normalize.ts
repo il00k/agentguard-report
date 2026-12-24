@@ -261,6 +261,20 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
   }
 
   const drafts = [...groups.values()].sort((left, right) => {
+    const bySeverity = SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity];
+    if (bySeverity !== 0) {
+      return bySeverity;
+    }
+    if (left.signal !== right.signal) {
+      return left.signal === "high-signal" ? -1 : 1;
+    }
+    if (left.path !== right.path) {
+      return left.path < right.path ? -1 : 1;
+    }
+    return left.startLine - right.startLine;
+  });
+  const omittedFindings = Math.max(0, drafts.length - MAX_FINDINGS);
+  const kept = drafts.slice(0, MAX_FINDINGS).sort((left, right) => {
     if (left.signal !== right.signal) {
       return left.signal === "high-signal" ? -1 : 1;
     }
@@ -273,8 +287,6 @@ export function normalizeFindings(repoDir: string, rawFindings: RawFinding[]): {
     }
     return left.startLine - right.startLine;
   });
-  const omittedFindings = Math.max(0, drafts.length - MAX_FINDINGS);
-  const kept = drafts.slice(0, MAX_FINDINGS);
   const findings = kept.map((draft) => {
     const engines = ENGINE_IDS.filter((id) => draft.engines.includes(id));
     const totalCves = draft.groupedCves.length;

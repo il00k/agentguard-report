@@ -37,9 +37,6 @@ const AUTH_PREFIXES = ["multi", "auto", "over", "post", "non", "pre", "sub", "un
 const AUTH_CORE =
   /^(?:auth(?:n|z)?|authenticat(?:ions|ion|ing|ed|es|e|ors|or)?|authori[zs](?:ations|ation|ing|ed|es|e)?)$/;
 
-const AUDIT_PATTERN =
-  /jquery|unsafe-|unpinned|hardening|style|chmod|latest tag|debug.?log|audit hint|best practice/i;
-
 function isAuthToken(token: string): boolean {
   if (AUTH_CORE.test(token)) {
     return true;
@@ -61,20 +58,15 @@ export function signalOf(raw: RawFinding): SignalTier {
   if (HIGH_SIGNAL_RULES.has(raw.ruleId)) {
     return "high-signal";
   }
-  if (AUDIT_RULES.has(raw.ruleId) || raw.engine === "actionlint") {
-    return "audit";
+  if (AUDIT_RULES.has(raw.ruleId)) return "audit";
+  if (raw.engine === "actionlint") {
+    return raw.ruleId === "actionlint/credentials" || /potentially untrusted/i.test(raw.message)
+      ? "high-signal" : "audit";
   }
-  const haystack = `${raw.ruleId}\n${raw.title}\n${raw.message}`;
-  if (AUDIT_PATTERN.test(haystack) && !HIGH_SIGNAL_PATTERN.test(haystack) && !hasAuthSignal(haystack)) {
-    return "audit";
-  }
-  if (HIGH_SIGNAL_PATTERN.test(haystack) || hasAuthSignal(haystack) || raw.severity === "critical" || raw.severity === "high") {
-    return "high-signal";
-  }
-  if (raw.engine === "shellcheck" && (raw.severity === "low" || raw.severity === "info" || raw.severity === "medium")) {
-    return "audit";
-  }
-  return raw.severity === "medium" ? "audit" : "high-signal";
+  if (raw.severity === "critical" || raw.severity === "high") return "high-signal";
+  if (raw.severity === "low" || raw.severity === "info") return "audit";
+  const text = `${raw.ruleId}\n${raw.title}\n${raw.message}`;
+  return HIGH_SIGNAL_PATTERN.test(text) || hasAuthSignal(text) ? "high-signal" : "audit";
 }
 
 export function higherSignal(left: SignalTier, right: SignalTier): SignalTier {
