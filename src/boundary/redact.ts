@@ -19,8 +19,6 @@ type QuoteScan = {
   closesSingle: Uint8Array;
   continuedDouble: Uint8Array;
   continuedSingle: Uint8Array;
-  openDouble: Int32Array;
-  openSingle: Int32Array;
   fstring: Uint8Array;
 };
 
@@ -48,13 +46,7 @@ function scanQuotes(source: string): QuoteScan {
   const closesSingle = new Uint8Array(source.length);
   const continuedDouble = new Uint8Array(source.length);
   const continuedSingle = new Uint8Array(source.length);
-  const openDouble = new Int32Array(source.length);
-  const openSingle = new Int32Array(source.length);
-  openDouble.fill(-1);
-  openSingle.fill(-1);
   const fstring = new Uint8Array(source.length);
-  let doubleOpen = -1;
-  let singleOpen = -1;
   let mode: "code" | "double" | "single" | "tripleDouble" | "tripleSingle" | "tick" = "code";
   let carry: "double" | "single" | null = null;
   let continued = false;
@@ -121,7 +113,6 @@ function scanQuotes(source: string): QuoteScan {
       }
       if (mode === "double" && code === 34) {
         closesDouble[index] = 1;
-        openDouble[index] = doubleOpen;
         if (continued) {
           continuedDouble[index] = 1;
         }
@@ -129,7 +120,6 @@ function scanQuotes(source: string): QuoteScan {
         mode = "code";
       } else if (mode === "single" && code === 39) {
         closesSingle[index] = 1;
-        openSingle[index] = singleOpen;
         if (continued) {
           continuedSingle[index] = 1;
         }
@@ -164,15 +154,10 @@ function scanQuotes(source: string): QuoteScan {
       }
       if (code === 34 || index === 0 || !isIdentPart(source.charCodeAt(index - 1)) || isStringPrefix(source, index)) {
         mode = code === 34 ? "double" : "single";
-        if (code === 34) {
-          doubleOpen = index;
-        } else {
-          singleOpen = index;
-        }
       }
     }
   }
-  return { closesDouble, closesSingle, continuedDouble, continuedSingle, openDouble, openSingle, fstring };
+  return { closesDouble, closesSingle, continuedDouble, continuedSingle, fstring };
 }
 
 function readIdent(value: string, index: number): number {
@@ -264,110 +249,6 @@ function braceExpressionEnd(value: string, allowTruncated: boolean): boolean {
   return allowTruncated;
 }
 
-function openedQuoteCloseAt(source: string, quoteAt: number, quote: string, scan: QuoteScan): number {
-  const closes = quote === "\"" ? scan.closesDouble : scan.closesSingle;
-  for (let index = quoteAt + 1; index < source.length; index += 1) {
-    if (source[index] === quote && closes[index] === 1) {
-      return index;
-    }
-  }
-  return -1;
-}
-
-function continuedConcatKind(inner: string): "expression" | "compactIdent" | "literal" {
-  let index = 0;
-  while (inner[index] === " " || inner[index] === "\t") {
-    index += 1;
-  }
-  if (inner[index] !== "+") {
-    return "literal";
-  }
-  index += 1;
-  const spaced = inner[index] === " " || inner[index] === "\t";
-  while (inner[index] === " " || inner[index] === "\t") {
-    index += 1;
-  }
-  const identEnd = readIdent(inner, index);
-  if (identEnd < 0) {
-    return "literal";
-  }
-  index = identEnd;
-  let structured = spaced;
-  while (index < inner.length) {
-    if (inner[index] === ".") {
-      const next = readIdent(inner, index + 1);
-      if (next < 0) {
-        return "literal";
-      }
-      index = next;
-      structured = true;
-      continue;
-    }
-    if (inner[index] === "(" || inner[index] === "[") {
-      const close = inner[index] === "(" ? ")" : "]";
-      const closed = inner.indexOf(close, index + 1);
-      if (closed < 0) {
-        return "expression";
-      }
-      index = closed + 1;
-      structured = true;
-      continue;
-    }
-    break;
-  }
-  while (inner[index] === " " || inner[index] === "\t") {
-    index += 1;
-  }
-  if (inner[index] === "+" && inner.slice(index + 1).trim() === "") {
-    return structured ? "expression" : "compactIdent";
-  }
-  return "literal";
-}
-
-function findSqlWord(text: string, word: string, limit: number): number {
-  const lower = text.toLowerCase();
-  const needle = word.toLowerCase();
-  let from = 0;
-  while (from < limit) {
-    const at = lower.indexOf(needle, from);
-    if (at < 0 || at >= limit) {
-      return -1;
-    }
-    const end = at + needle.length;
-    const beforeOk = at === 0 || !isIdentPart(text.charCodeAt(at - 1));
-    const afterOk = end >= text.length || !isIdentPart(text.charCodeAt(end));
-    if (beforeOk && afterOk && end <= limit) {
-      return at;
-    }
-    from = at + 1;
-  }
-  return -1;
-}
-
-function continuedStringLooksLikeSql(source: string, scan: QuoteScan, quoteAt: number, quote: string): boolean {
-  const openAt = quote === "\"" ? scan.openDouble[quoteAt] : scan.openSingle[quoteAt];
-  if (openAt === undefined || openAt < 0) {
-    return false;
-  }
-  const before = source.slice(openAt + 1, quoteAt);
-  const comparison = /(?:^|[^A-Za-z0-9_])(?:WHERE|AND|OR|HAVING|ON|SET)\s+[`"[]?[\w.]+[`"\]]?\s*=\s*$/i.exec(before);
-  if (!comparison) {
-    return false;
-  }
-  const selectAt = findSqlWord(before, "select", before.length);
-  const fromAt = findSqlWord(before, "from", before.length);
-  const updateAt = findSqlWord(before, "update", before.length);
-  const setAt = findSqlWord(before, "set", before.length);
-  const strongSql = (selectAt >= 0 && fromAt > selectAt)
-    || findSqlWord(before, "insert", before.length) >= 0 && findSqlWord(before, "into", before.length) >= 0
-    || (updateAt >= 0 && setAt > updateAt)
-    || findSqlWord(before, "delete", before.length) >= 0 && fromAt >= 0;
-  if (strongSql || /^\s*(?:WHERE|AND|OR|HAVING|ON|SET)\b/i.test(before)) {
-    return true;
-  }
-  return /(?:^|[^A-Za-z0-9_])(?:WHERE|AND|OR|HAVING|ON|SET)\s+[`"[]?[\w.]+[`"\]]?\s*=/i.test(before.slice(0, comparison.index));
-}
-
 function quotedLooksDynamic(value: string, quote: string, fstring: boolean): boolean {
   if (value.includes("${") || value.includes("#{") || braceExpressionEnd(value, false)) {
     return true;
@@ -401,23 +282,15 @@ function unquotedLooksLikeCode(value: string, prefix: string): boolean {
   return CODE_ROOT.test(value) || /^[A-Za-z_][\w.]*\[[^\]]+\]/.test(value) || /^[A-Za-z_][\w.]*\(/.test(value);
 }
 
-function redactQuoted(value: string, scan: QuoteScan, base: number, source: string): string {
+function redactQuoted(value: string, scan: QuoteScan, base: number): string {
   return value.replace(QUOTED, (full, prefix: string, quote: string, inner: string, offset: number) => {
-    const quoteAt = base + offset + prefix.length;
-    const closes = quote === "\"" ? scan.closesDouble[quoteAt] : scan.closesSingle[quoteAt];
-    if (closes === 1) {
-      const continuedClose = quote === "\"" ? scan.continuedDouble[quoteAt] : scan.continuedSingle[quoteAt];
-      const endQuoteAt = quoteAt + 1 + inner.length;
-      const endCloses = quote === "\"" ? scan.closesDouble[endQuoteAt] : scan.closesSingle[endQuoteAt];
-      const closeAt = openedQuoteCloseAt(source, endQuoteAt, quote, scan);
-      const kind = continuedConcatKind(inner);
-      const continuedConcat = endCloses !== 1 && closeAt >= 0 && (kind === "expression" || kind === "compactIdent") && continuedStringLooksLikeSql(source, scan, quoteAt, quote);
-      if (continuedClose === 1 && inner !== "[redacted]" && !continuedConcat && !quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
-        return `${prefix}${quote}[redacted]${quote}`;
-      }
+    if (inner === "[redacted]" || quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
       return full;
     }
-    if (inner === "[redacted]" || quotedLooksDynamic(inner, quote, scan.fstring[base + offset] === 1)) {
+    const quoteAt = base + offset + prefix.length;
+    const closes = quote === "\"" ? scan.closesDouble[quoteAt] : scan.closesSingle[quoteAt];
+    const continued = quote === "\"" ? scan.continuedDouble[quoteAt] : scan.continuedSingle[quoteAt];
+    if (closes === 1 && continued !== 1 && /^[ \t]*\+/.test(inner)) {
       return full;
     }
     return `${prefix}${quote}[redacted]${quote}`;
@@ -453,7 +326,7 @@ function redactPatterns(value: string): string {
 
 export function redactText(value: string): string {
   const next = redactPatterns(value);
-  return redactAssignments(redactQuoted(next, scanQuotes(next), 0, next));
+  return redactAssignments(redactQuoted(next, scanQuotes(next), 0));
 }
 
 export function redactPreservingLines(text: string): string {
@@ -464,7 +337,7 @@ export function redactPreservingLines(text: string): string {
   let insideKey = false;
   let base = 0;
   return lines.map((line, index) => {
-    const redacted = redactAssignments(redactQuoted(line, scan, base, joined));
+    const redacted = redactAssignments(redactQuoted(line, scan, base));
     base += line.length + 1;
     const source = original[index] ?? line;
     if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(source)) {

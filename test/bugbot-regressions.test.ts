@@ -38,7 +38,7 @@ test("secret-file snippets include dotenv variants", () => {
   assert.equal(isSecretPath("src/environment.ts"), false);
 });
 
-test("a snippet keeps bare SQL concatenation when the opening quote is outside the window", async () => {
+test("a snippet masks multi-line SQL concatenation and still names the finding line", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentguard-sql-"));
   fs.writeFileSync(path.join(dir, "app.js"), [
     `query = "SELECT * FROM users`,
@@ -48,8 +48,8 @@ test("a snippet keeps bare SQL concatenation when the opening quote is outside t
     "",
   ].join("\n"));
   const snippet = readSnippet(dir, "app.js", 4, 4);
-  assert.match(snippet, /WHERE password = "\+req\.body\["password"\]\+" AND x=1"/);
-  assert.doesNotMatch(snippet, /\[redacted\]/);
+  assert.match(snippet, /WHERE password = "\[redacted\]"/);
+  assert.doesNotMatch(snippet, /req\.body/);
   const evidence = readChallengeEvidence(dir, {
     path: "app.js",
     startLine: 4,
@@ -57,8 +57,8 @@ test("a snippet keeps bare SQL concatenation when the opening quote is outside t
     title: "sql",
     message: "concat",
   });
-  assert.match(evidence, /WHERE password = "\+req\.body\["password"\]\+" AND x=1"/);
-  assert.doesNotMatch(evidence, /\[redacted\]/);
+  assert.match(evidence, /WHERE password = "\[redacted\]"/);
+  assert.doesNotMatch(evidence, /req\.body/);
   let sent = "";
   await explainFindings([{
     id: "sql",
@@ -75,8 +75,9 @@ test("a snippet keeps bare SQL concatenation when the opening quote is outside t
     sent = String(init?.body);
     return Response.json({ choices: [{ message: { content: "{\"findings\":[]}" } }] });
   });
-  assert.match(sent, /req\.body/);
-  assert.equal(sent.includes("[redacted]"), false);
+  assert.match(sent, /sql/);
+  assert.match(sent, /app\.js/);
+  assert.match(sent, /\[redacted\]/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
